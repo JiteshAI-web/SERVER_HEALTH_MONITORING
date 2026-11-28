@@ -1,0 +1,9 @@
+# Replace the placeholder with the stable whole-drive ID from your system.
+interval_seconds: 60
+timeout_seconds: 10
+targets:
+  - name: system-drive
+    device: /dev/disk/by-id/ata-REPLACE_WITH_DRIVE_ID
+    device_type: auto
+    # Optional display label: SSD or HDD.
+    media: drive

@@ -1,0 +1,29 @@
+[Unit]
+Description=External VM availability monitoring
+Wants=network-online.target
+After=network-online.target
+ConditionPathExists=/etc/cpu-health-agent/availability.yaml
+
+[Service]
+Type=exec
+User=cpu-health-agent
+Group=cpu-health-agent
+WorkingDirectory=/opt/cpu-health-agent/current
+StateDirectory=cpu-health-availability
+StateDirectoryMode=0750
+ExecStart=/opt/cpu-health-agent/current/.venv/bin/python -B /opt/cpu-health-agent/current/availability.py --env-file /etc/cpu-health-agent/agent.env --settings /etc/cpu-health-agent/settings.yaml --targets /etc/cpu-health-agent/availability.yaml --logs-dir /var/lib/cpu-health-availability
+Restart=on-failure
+RestartSec=10s
+TimeoutStopSec=60s
+UMask=0027
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+
+[Install]
+WantedBy=multi-user.target

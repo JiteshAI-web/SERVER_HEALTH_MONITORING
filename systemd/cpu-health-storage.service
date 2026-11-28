@@ -1,0 +1,29 @@
+[Unit]
+Description=Rule-based HDD and SSD SMART health monitoring
+Wants=network-online.target
+After=network-online.target
+ConditionPathExists=/etc/cpu-health-agent/storage.yaml
+
+[Service]
+Type=exec
+# Root is required on many Linux hosts for device passthrough to smartctl.
+User=root
+WorkingDirectory=/opt/cpu-health-agent/current
+StateDirectory=cpu-health-storage
+StateDirectoryMode=0750
+ExecStart=/opt/cpu-health-agent/current/.venv/bin/python -B /opt/cpu-health-agent/current/storage.py --env-file /etc/cpu-health-agent/agent.env --settings /etc/cpu-health-agent/settings.yaml --targets /etc/cpu-health-agent/storage.yaml --rules /etc/cpu-health-agent/storage_rules.yaml --logs-dir /var/lib/cpu-health-storage
+Restart=on-failure
+RestartSec=10s
+TimeoutStopSec=60s
+UMask=0027
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+
+[Install]
+WantedBy=multi-user.target

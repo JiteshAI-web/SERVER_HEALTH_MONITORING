@@ -1,0 +1,10 @@
+monitor_interval_seconds: 5
+server_group: Development
+log_retention_days: 30
+log_max_bytes: 5000000
+log_backups: 5
+history_samples: 180
+rolling_seconds: 60
+baseline_seconds: 600
+top_processes: 5
+stale_interval_factor: 2.5

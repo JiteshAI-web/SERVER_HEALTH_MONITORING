@@ -1,0 +1,9 @@
+# Copy to availability.yaml and replace the examples with VM private IPs.
+interval_seconds: 10
+timeout_seconds: 2
+failures_to_alert: 3
+successes_to_recover: 2
+targets:
+  - name: project-vm-01
+    address: 192.0.2.10
+    port: 22

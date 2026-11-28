@@ -1,0 +1,57 @@
+data_failure:
+  id: DISK-090
+  required_metrics: [smart_passed]
+  intervals: 3
+recovery:
+  id: DISK-091
+  duration_seconds: 120
+rules:
+  - id: DISK-001
+    severity: CRITICAL
+    priority: 100
+    when: {metric: smart_passed, op: eq, value: 0}
+    clear_when: {metric: smart_passed, op: eq, value: 1}
+    explanation: The drive reported a failing SMART or NVMe health verdict.
+    action: Verify backups immediately, review vendor diagnostics and plan drive replacement.
+  - id: DISK-002
+    severity: CRITICAL
+    priority: 90
+    when: {metric: offline_uncorrectable, op: gt, value: 0}
+    clear_when: {metric: offline_uncorrectable, op: eq, value: 0}
+    explanation: The ATA drive reports offline uncorrectable sectors.
+    action: Verify backup integrity and investigate the affected drive before replacing it.
+  - id: DISK-003
+    severity: WARNING
+    priority: 60
+    when: {metric: pending_sectors, op: gt, value: 0}
+    clear_when: {metric: pending_sectors, op: eq, value: 0}
+    explanation: The ATA drive reports unstable sectors pending remapping.
+    action: Verify backups and review SMART data and kernel I/O errors.
+  - id: DISK-004
+    severity: WARNING
+    priority: 50
+    when: {metric: reallocated_sectors, op: gt, value: 0}
+    clear_when: {metric: reallocated_sectors, op: eq, value: 0}
+    explanation: The ATA drive reports already reallocated sectors or blocks.
+    action: Review the drive baseline and vendor guidance. Check whether the count is growing.
+  - id: DISK-005
+    severity: WARNING
+    priority: 65
+    when: {metric: nvme_media_errors, op: gt, value: 0}
+    clear_when: {metric: nvme_media_errors, op: eq, value: 0}
+    explanation: The NVMe drive reports recorded media or data integrity errors.
+    action: Check backups and vendor diagnostics. Review media error growth and kernel I/O errors.
+  - id: DISK-006
+    severity: WARNING
+    priority: 55
+    when: {metric: nvme_percentage_used, op: ge, value: 90}
+    clear_when: {metric: nvme_percentage_used, op: lt, value: 85}
+    explanation: NVMe endurance use reached the configured threshold.
+    action: Check the vendor endurance specification and schedule replacement if appropriate.
+  - id: DISK-007
+    severity: CRITICAL
+    priority: 95
+    when: {metric: nvme_spare_below_threshold, op: eq, value: 1}
+    clear_when: {metric: nvme_spare_below_threshold, op: eq, value: 0}
+    explanation: Available NVMe spare capacity is below the threshold reported by the drive.
+    action: Verify backups and arrange drive replacement using the vendor procedure.

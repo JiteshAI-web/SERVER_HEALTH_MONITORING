@@ -1,0 +1,116 @@
+# Demonstration limits. Tune against your CPU specification and workload.
+data_failure:
+  id: CPU-013
+  required_metrics: [utilization_pct, normalized_load]
+  intervals: 3
+recovery:
+  id: CPU-014
+  duration_seconds: 120
+rules:
+  - id: CPU-001
+    severity: WARNING
+    priority: 20
+    duration_seconds: 60
+    when: {metric: utilization_pct, op: ge, value: 80}
+    clear_when: {metric: utilization_pct, op: lt, value: 75}
+    explanation: Sustained CPU utilization exceeded the warning threshold.
+    action: Investigate the listed CPU-intensive processes and optimize or reschedule workloads.
+  - id: CPU-002
+    severity: CRITICAL
+    priority: 20
+    duration_seconds: 120
+    when: {metric: utilization_pct, op: ge, value: 95}
+    clear_when: {metric: utilization_pct, op: lt, value: 90}
+    explanation: CPU utilization remained at or above the critical threshold.
+    action: Identify high CPU consumers and review capacity and workload scheduling.
+  - id: CPU-003
+    severity: WARNING
+    priority: 40
+    duration_seconds: 30
+    when: {metric: temperature_c, op: ge, value: 75}
+    clear_when: {metric: temperature_c, op: lt, value: 72}
+    explanation: A CPU thermal channel remained above the warning limit.
+    action: Inspect cooling fans, airflow and ambient temperature.
+  - id: CPU-004
+    severity: CRITICAL
+    priority: 50
+    duration_seconds: 15
+    when: {metric: temperature_c, op: ge, value: 85}
+    clear_when: {metric: temperature_c, op: lt, value: 80}
+    explanation: A CPU thermal channel remained above the critical limit.
+    action: Inspect the heatsink and cooling system and review the processor temperature specification.
+  - id: CPU-005
+    severity: WARNING
+    priority: 45
+    duration_seconds: 60
+    when:
+      all: [{metric: utilization_pct, op: ge, value: 85}, {metric: temperature_c, op: ge, value: 75}]
+    clear_when:
+      any: [{metric: utilization_pct, op: lt, value: 80}, {metric: temperature_c, op: lt, value: 72}]
+    explanation: High utilization and high CPU temperature persisted together.
+    action: Check workload scheduling and inspect cooling capacity under load.
+  - id: CPU-006
+    severity: WARNING
+    priority: 15
+    duration_seconds: 120
+    when: {metric: normalized_load, op: gt, value: 1.5}
+    clear_when: {metric: normalized_load, op: lt, value: 1.3}
+    explanation: The one-minute load average remained high relative to online logical CPU count.
+    action: Inspect runnable and uninterruptible tasks for CPU or I/O contention.
+  - id: CPU-007
+    severity: WARNING
+    priority: 25
+    duration_seconds: 60
+    when: {metric: iowait_pct, op: ge, value: 20}
+    clear_when: {metric: iowait_pct, op: lt, value: 15}
+    explanation: The CPU spent sustained time waiting for I/O.
+    action: Investigate storage latency, queues and I/O-heavy applications.
+  - id: CPU-008
+    severity: WARNING
+    priority: 25
+    duration_seconds: 60
+    when: {metric: steal_pct, op: ge, value: 10}
+    clear_when: {metric: steal_pct, op: lt, value: 7}
+    explanation: The guest lost sustained CPU time to hypervisor scheduling.
+    action: Review VM CPU allocation and hypervisor contention.
+  - id: CPU-009
+    severity: WARNING
+    priority: 60
+    when: {metric: thermal_throttle_delta, op: gt, value: 0}
+    clear_when: {metric: thermal_throttle_delta, op: eq, value: 0}
+    explanation: A CPU thermal throttling counter increased.
+    action: Investigate cooling and review kernel thermal events.
+  - id: CPU-010
+    severity: WARNING
+    priority: 35
+    duration_seconds: 30
+    when:
+      all: [{metric: temperature_c, op: ge, value: 70}, {metric: temperature_trend_c_per_min, op: ge, value: 2}]
+    clear_when:
+      any: [{metric: temperature_c, op: lt, value: 68}, {metric: temperature_trend_c_per_min, op: le, value: 0}]
+    explanation: CPU temperature is rising near the warning limit.
+    action: Check airflow and workload changes before the temperature rises further.
+  - id: CPU-011
+    severity: WARNING
+    priority: 30
+    duration_seconds: 60
+    when:
+      all: [{metric: utilization_pct, op: ge, value: 85}, {metric: frequency_pct_of_max, op: lt, value: 55}]
+    clear_when:
+      any: [{metric: utilization_pct, op: lt, value: 80}, {metric: frequency_pct_of_max, op: ge, value: 65}]
+    explanation: CPU frequency remained low relative to the exposed maximum during high utilization.
+    action: Investigate thermal or power limits and review CPU frequency policy.
+  - id: CPU-012
+    severity: WARNING
+    priority: 70
+    when: {metric: hardware_corrected_delta, op: gt, value: 0}
+    clear_when: {metric: hardware_corrected_delta, op: eq, value: 0}
+    explanation: A kernel EDAC corrected-error counter increased.
+    action: Investigate EDAC and hardware error logs and identify the affected controller.
+  - id: CPU-012-UE
+    severity: CRITICAL
+    priority: 90
+    when: {metric: hardware_uncorrected_delta, op: gt, value: 0}
+    clear_when: {metric: hardware_uncorrected_delta, op: eq, value: 0}
+    explanation: A kernel EDAC uncorrected-error counter increased.
+    action: Review kernel and hardware error logs promptly and arrange hardware diagnostics.
