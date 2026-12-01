@@ -1,0 +1,74 @@
+RAM:
+  data_failure: {id: RAM-090, required_metrics: [memory_available_pct], intervals: 3}
+  recovery: {id: RAM-091, duration_seconds: 120}
+  rules:
+    - id: RAM-001
+      severity: WARNING
+      priority: 20
+      duration_seconds: 60
+      when: {metric: memory_available_pct, op: le, value: 15}
+      clear_when: {metric: memory_available_pct, op: gt, value: 20}
+      explanation: Available RAM remained at or below 15 percent.
+      action: Review memory-heavy processes and workload growth.
+    - id: RAM-002
+      severity: CRITICAL
+      priority: 50
+      duration_seconds: 30
+      when: {metric: memory_available_pct, op: le, value: 5}
+      clear_when: {metric: memory_available_pct, op: gt, value: 10}
+      explanation: Available RAM remained at or below 5 percent.
+      action: Inspect memory pressure and recent out-of-memory events.
+    - id: RAM-003
+      severity: WARNING
+      priority: 15
+      duration_seconds: 120
+      when: {metric: swap_used_pct, op: ge, value: 80}
+      clear_when: {metric: swap_used_pct, op: lt, value: 70}
+      explanation: Swap occupancy remained high.
+      action: Review active swapping and memory demand before changing capacity.
+GPU:
+  data_failure: {id: GPU-090, required_metrics: [telemetry], intervals: 3}
+  recovery: {id: GPU-091, duration_seconds: 120}
+  rules:
+    - id: GPU-001
+      severity: WARNING
+      priority: 20
+      duration_seconds: 30
+      when: {metric: gpu_temperature_c, op: ge, value: 80}
+      clear_when: {metric: gpu_temperature_c, op: lt, value: 75}
+      explanation: The hottest readable GPU measurement stayed above the warning threshold.
+      action: Review GPU workload, fan operation and airflow.
+    - id: GPU-002
+      severity: CRITICAL
+      priority: 55
+      duration_seconds: 15
+      when: {metric: gpu_temperature_c, op: ge, value: 90}
+      clear_when: {metric: gpu_temperature_c, op: lt, value: 85}
+      explanation: The hottest readable GPU measurement stayed above the critical threshold.
+      action: Inspect cooling and check the GPU specification for the reported sensor.
+    - id: GPU-003
+      severity: WARNING
+      priority: 10
+      duration_seconds: 60
+      when: {metric: vram_used_pct, op: ge, value: 95}
+      clear_when: {metric: vram_used_pct, op: lt, value: 90}
+      explanation: Dedicated GPU memory occupancy remained high.
+      action: Check GPU application memory budgets and capacity.
+PSU:
+  data_failure: {id: PSU-090, required_metrics: [telemetry], intervals: 3}
+  recovery: {id: PSU-091, duration_seconds: 120}
+  rules:
+    - id: PSU-001
+      severity: CRITICAL
+      priority: 80
+      when: {metric: critical_alarm, op: eq, value: 1}
+      clear_when: {metric: critical_alarm, op: eq, value: 0}
+      explanation: A monitored power supply asserted a critical alarm or fault flag.
+      action: Check the power supply, redundancy, input feed and hardware event log.
+    - id: PSU-002
+      severity: WARNING
+      priority: 30
+      when: {metric: warning_alarm, op: eq, value: 1}
+      clear_when: {metric: warning_alarm, op: eq, value: 0}
+      explanation: A monitored power supply asserted a driver alarm.
+      action: Inspect power and cooling readings and consult the power supply documentation.

@@ -155,7 +155,7 @@ def test_main_prints_cpu_and_storage(tmp_path):
     inventory = tmp_path / "targets.yaml"
     inventory.write_text("targets: [{name: test-ssd, device: /dev/test-drive-absent, media: SSD}]\n")
     command = [sys.executable, str(ROOT / "main.py"), "--storage", "--storage-targets", str(inventory),
-               "--no-telegram", "--samples", "1", "--logs-dir", str(tmp_path / "logs")]
+               "--no-telegram", "--no-database", "--samples", "1", "--logs-dir", str(tmp_path / "logs")]
     result = subprocess.run(command, capture_output=True, text=True, check=True, timeout=10,
                             env={**os.environ, "MONITOR_INTERVAL_SECONDS": "0.2"})
     assert "CPU=" in result.stdout

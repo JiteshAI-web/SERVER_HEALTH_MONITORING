@@ -16,13 +16,10 @@ from typing import Literal
 import yaml
 from pydantic import Field, ValidationError, model_validator
 
-from agents.decision import DecisionAgent
-from agents.maintenance import MaintenanceAgent
 from agents.notification import NotificationAgent, STATE_ICONS
-from agents.reasoning import ReasoningAgent
-from agents.verification import VerificationAgent
 from collectors.storage import METRICS, collect
 from utils.cli import positive_integer
+from agents.resource import ResourceHealth, validate_domain_rules
 from models import ROOT, Observation, identify, load_settings
 from rules.schema import StrictModel, load_rules
 from utils.logger import EventLogs
@@ -93,15 +90,7 @@ def drive_status_line(target, reading, state, stamp):
 
 
 def validate_rules(knowledge):
-    alert_ids = [rule.id for rule in knowledge.rules]
-    ids = [*alert_ids, knowledge.data_failure.id, knowledge.recovery.id]
-    if any(not rule_id.startswith("DISK-") for rule_id in ids):
-        raise ValueError("Use DISK rule IDs in the storage configuration")
-    inputs = set(knowledge.data_failure.required_metrics)
-    for rule in knowledge.rules:
-        inputs.update(rule.when.metrics() | rule.clear_when.metrics())
-    if inputs.difference(METRICS):
-        raise ValueError("Unknown SMART metric in storage rules")
+    validate_domain_rules(knowledge, "DISK", METRICS)
 
 
 class DriveMonitor:
@@ -112,14 +101,11 @@ class DriveMonitor:
         self.logs = logs
         self.notifier = notifier
         self.combined_startup = combined_startup
-        self.maintenance = MaintenanceAgent(knowledge)
         self.identity = None
         self.reset()
 
     def reset(self):
-        self.reasoner = ReasoningAgent(self.knowledge, self.settings)
-        self.decision = DecisionAgent(VerificationAgent(self.knowledge.recovery))
-        self.data_alerted = False
+        self.health = ResourceHealth(self.knowledge, self.settings)
         self.startup_reported = False
         self.first_valid_reported = False
 
@@ -149,8 +135,8 @@ class DriveMonitor:
             self.identity = identity
         observation = Observation(timestamp=stamp, metrics=reading.metrics, unavailable=reading.unavailable,
                                   details=details)
-        results, data = self.reasoner.observe(observation.metrics, now)
-        previous, state, active, recovery = self.decision.observe(results, data, now)
+        results, data, previous, state, active, recovery, activated, new_data_failure = (
+            self.health.assess(observation, now))
         self.emit("storage_metrics", "storage_observation", {"valid": data["valid"]},
                   {**evidence, **observation.model_dump(mode="json")}, stamp)
         self.emit("storage_decisions", "storage_evaluation", {
@@ -173,9 +159,9 @@ class DriveMonitor:
         self.first_valid_reported |= data["valid"]
         for result in active:
             downgrade = previous == "CRITICAL" and state == "WARNING" and result is active[0]
-            if not (result.activated or downgrade):
+            if not (result.rule_id in activated or downgrade):
                 continue
-            plan = self.maintenance.plan(result, observation)
+            plan = self.health.maintenance.plan(result, observation)
             supporting = {**evidence, **plan["supporting_observations"]}
             if result.activated:
                 self.emit("storage_incidents", "storage_incident_opened", plan, supporting, stamp, result.severity)
@@ -188,7 +174,7 @@ class DriveMonitor:
             self.alert(f"STORAGE HEALTH {result.severity}", result.rule_id, state, observation,
                        detail, supporting, result.severity,
                        phase="downgrade" if downgrade else "activation")
-        if data["active"] and not self.data_alerted:
+        if new_data_failure:
             reasons = {name: observation.unavailable.get(name, "required reading missing")
                        for name in data["missing_metrics"]}
             supporting = {**evidence, "data_failure": data, "unavailable": reasons}
@@ -196,7 +182,6 @@ class DriveMonitor:
             self.emit("storage_incidents", "storage_data_unavailable", data, supporting, stamp, "UNKNOWN")
             self.alert("STORAGE MONITORING DATA UNAVAILABLE", data["rule_id"], state, observation,
                        detail, supporting, "UNKNOWN")
-        self.data_alerted = data["active"]
         if previous == "RECOVERY" and state == "HEALTHY":
             self.emit("storage_incidents", "storage_recovery_verified", recovery, evidence, stamp)
             self.alert("STORAGE RECOVERY VERIFIED", recovery["rule_id"], state, observation,
@@ -262,12 +247,14 @@ def main():
     parser.add_argument("--settings", type=Path, default=ROOT / "config/settings.yaml")
     parser.add_argument("--env-file", type=Path, default=ROOT / ".env")
     parser.add_argument("--logs-dir", type=Path, default=ROOT / "logs/storage")
+    parser.add_argument("--identity-dir", type=Path)
     parser.add_argument("--samples", type=positive_integer)
     validation = parser.add_mutually_exclusive_group()
     validation.add_argument("--check-config", action="store_true")
     validation.add_argument("--probe", action="store_true",
                             help="Check SMART access once without logs or Telegram. Exit 3 if unavailable.")
     parser.add_argument("--no-telegram", action="store_true")
+    parser.add_argument("--no-database", action="store_true")
     args = parser.parse_args()
     if args.probe and args.samples is not None:
         parser.error("--probe takes exactly one reading per drive")
@@ -285,7 +272,7 @@ def main():
         config = load_config(args.targets)
         if args.probe:
             return probe_drives(config)
-        settings = load_settings(args.settings, args.env_file, args.no_telegram)
+        settings = load_settings(args.settings, args.env_file, args.no_telegram, args.no_database)
         settings.monitor_interval_seconds = config.interval_seconds
         knowledge = load_rules(args.rules)
         validate_rules(knowledge)
@@ -293,7 +280,10 @@ def main():
             print(f"Storage configuration valid for {len(config.targets)} drive(s) and {len(knowledge.rules)} rules")
             return 0
         args.logs_dir.mkdir(parents=True, exist_ok=True)
-        identify(settings, args.logs_dir)
+        identity_dir = args.identity_dir or (
+            args.logs_dir.parent if args.logs_dir == ROOT / "logs/storage" else args.logs_dir)
+        identity_dir.mkdir(parents=True, exist_ok=True)
+        identify(settings, identity_dir)
         logs = EventLogs(args.logs_dir, settings, channels=CHANNELS)
         run(config, knowledge, settings, logs, stop, args.samples)
     except ValidationError as error:

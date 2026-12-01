@@ -138,6 +138,7 @@ def main():
     parser.add_argument("--samples", type=positive_integer)
     parser.add_argument("--check-config", action="store_true", help="Validate configuration without connecting")
     parser.add_argument("--no-telegram", action="store_true")
+    parser.add_argument("--no-database", action="store_true")
     args = parser.parse_args()
     if args.samples is not None and not args.no_telegram:
         parser.error("--samples requires --no-telegram for a bounded local check")
@@ -150,7 +151,7 @@ def main():
         signal.signal(sig, shutdown)
     logs = None
     try:
-        settings = load_settings(args.settings, args.env_file, args.no_telegram)
+        settings = load_settings(args.settings, args.env_file, args.no_telegram, args.no_database)
         config = AvailabilityConfig.model_validate(yaml.safe_load(args.targets.read_text()))
         if args.check_config:
             print(f"Availability configuration valid for {len(config.targets)} target(s)")

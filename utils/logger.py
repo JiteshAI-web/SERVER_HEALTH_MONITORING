@@ -11,13 +11,14 @@ from uuid import uuid4
 from pydantic import ValidationError
 
 from models import Observation
+from utils.database import DatabaseSink
 
 CHANNELS = ("cpu_metrics", "rule_evaluations", "agent_decisions", "state_transitions",
             "incidents", "maintenance", "notifications", "recovery", "errors")
 
 
 class EventLogs:
-    def __init__(self, directory, settings, channels=CHANNELS):
+    def __init__(self, directory, settings, channels=CHANNELS, *, database=None):
         self.directory = directory
         self.settings = settings
         self.handlers = {}
@@ -37,6 +38,8 @@ class EventLogs:
             self.loggers[channel] = logger
         self.next_prune = 0
         self.prune()
+        self.owns_database = database is None and settings.db_enabled
+        self.database = DatabaseSink(settings) if self.owns_database else database
 
     def path(self, channel):
         return self.directory / ("errors.log" if channel == "errors" else f"{channel}.jsonl")
@@ -80,6 +83,8 @@ class EventLogs:
             event["result"] = {"reason": "event exceeded configured per-file size", "original_type": event_type}
             serialized = json.dumps(event, ensure_ascii=False)
         self.loggers[channel].info(serialized)
+        if self.database:
+            self.database.submit(channel, event)
         return event
 
     def restore(self, boot_id, hostname):
@@ -108,6 +113,8 @@ class EventLogs:
         return samples
 
     def close(self):
+        if self.owns_database:
+            self.database.close()
         for handler in self.handlers.values():
             handler.close()
         self.lock.close()

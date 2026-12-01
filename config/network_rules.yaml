@@ -1,0 +1,111 @@
+data_failure: {id: NET-090, required_metrics: [telemetry], intervals: 3}
+recovery: {id: NET-091, duration_seconds: 30}
+rules:
+  - id: NET-001
+    severity: WARNING
+    priority: 30
+    duration_seconds: 10
+    when: {metric: link_up, op: eq, value: 0}
+    clear_when: {metric: link_up, op: eq, value: 1}
+    explanation: An observed LAN interface remained down.
+    action: Check administrator state, the VM adapter, cable and switch port.
+  - id: NET-002
+    severity: CRITICAL
+    priority: 90
+    duration_seconds: 30
+    when: {metric: link_up, op: eq, value: 0}
+    clear_when: {metric: link_up, op: eq, value: 1}
+    explanation: A configured LAN interface remained down for the critical period.
+    action: Verify adapter attachment and physical or virtual uplink connectivity.
+  - id: NET-003
+    severity: WARNING
+    priority: 20
+    duration_seconds: 30
+    when:
+      any: [{metric: rx_errors_per_sec, op: ge, value: 1}, {metric: tx_errors_per_sec, op: ge, value: 1}]
+    clear_when:
+      all: [{metric: rx_errors_per_sec, op: lt, value: 0.5}, {metric: tx_errors_per_sec, op: lt, value: 0.5}]
+    explanation: Interface errors persisted.
+    action: Inspect adapter and switch interface error counters.
+  - id: NET-004
+    severity: WARNING
+    priority: 20
+    duration_seconds: 30
+    when:
+      any: [{metric: rx_dropped_per_sec, op: ge, value: 10}, {metric: tx_dropped_per_sec, op: ge, value: 10}]
+    clear_when:
+      all: [{metric: rx_dropped_per_sec, op: lt, value: 5}, {metric: tx_dropped_per_sec, op: lt, value: 5}]
+    explanation: The interface is dropping packets at an elevated rate.
+    action: Review traffic, queue pressure and interface configuration.
+  - id: NET-005
+    severity: WARNING
+    priority: 25
+    duration_seconds: 20
+    when: {metric: network_reachable, op: eq, value: 0}
+    clear_when: {metric: network_reachable, op: eq, value: 1}
+    explanation: The configured endpoint did not respond over consecutive probes.
+    action: Check the route, device health and whether the expected service is listening.
+  - id: NET-006
+    severity: CRITICAL
+    priority: 85
+    duration_seconds: 40
+    when: {metric: network_reachable, op: eq, value: 0}
+    clear_when: {metric: network_reachable, op: eq, value: 1}
+    explanation: The configured endpoint remained unreachable from this host.
+    action: Check the device or service and verify the path from another observer.
+  - id: NET-007
+    severity: WARNING
+    priority: 15
+    duration_seconds: 30
+    when: {metric: latency_ms, op: ge, value: 100}
+    clear_when: {metric: latency_ms, op: lt, value: 70}
+    explanation: Probe latency remained elevated.
+    action: Check congestion and compare with the normal latency for this path.
+  - id: NET-008
+    severity: WARNING
+    priority: 30
+    duration_seconds: 15
+    when: {metric: has_ip_address, op: eq, value: 0}
+    clear_when: {metric: has_ip_address, op: eq, value: 1}
+    explanation: An interface configured for DHCP has no usable IP address.
+    action: Check DHCP server reachability, lease state and VLAN membership.
+  - id: NET-009
+    severity: CRITICAL
+    priority: 80
+    duration_seconds: 20
+    when: {metric: default_route_present, op: eq, value: 0}
+    clear_when: {metric: default_route_present, op: eq, value: 1}
+    explanation: This host requires a default route and none was found.
+    action: Verify gateway, network configuration and router reachability.
+  - id: NET-010
+    severity: WARNING
+    priority: 35
+    duration_seconds: 15
+    when: {metric: firewall_input_hook, op: eq, value: 0}
+    clear_when: {metric: firewall_input_hook, op: eq, value: 1}
+    explanation: No nftables input filter hook was found on a host configured to require it.
+    action: Review the approved local firewall configuration.
+  - id: NET-011
+    severity: WARNING
+    priority: 10
+    duration_seconds: 60
+    when: {metric: link_utilization_pct, op: ge, value: 85}
+    clear_when: {metric: link_utilization_pct, op: lt, value: 70}
+    explanation: Interface utilization remained high relative to reported link speed.
+    action: Review traffic growth and potential network bottlenecks.
+  - id: NET-012
+    severity: WARNING
+    priority: 30
+    duration_seconds: 15
+    when: {metric: dhcp_lease, op: eq, value: 0}
+    clear_when: {metric: dhcp_lease, op: eq, value: 1}
+    explanation: The IPv4 DHCP lease address did not match the interface addresses.
+    action: Check lease renewal, address assignment and network-manager logs.
+  - id: NET-013
+    severity: CRITICAL
+    priority: 100
+    duration_seconds: 15
+    when: {metric: internet_reachable, op: eq, value: 0}
+    clear_when: {metric: internet_reachable, op: eq, value: 1}
+    explanation: All configured Internet connectivity probes failed continuously.
+    action: Check the default gateway, upstream firewall and Internet provider.

@@ -1,0 +1,18 @@
+interval_seconds: 5
+probe_timeout_seconds: 2
+# Empty means use default-route interfaces, then visible non-loopback interfaces.
+interfaces: []
+dhcp_interfaces: []
+require_default_route: false
+check_local_firewall: false
+# Add only known endpoints you administer. No automatic network scan is performed.
+targets: []
+# Example entries:
+#   - {name: gateway, role: router, address: 192.0.2.1, method: icmp}
+#   - {name: switch-management, role: switch, address: 192.0.2.2, method: tcp, port: 443}
+#   - {name: firewall-service, role: firewall, address: 192.0.2.3, method: tcp, port: 443}
+#   - {name: lan-service, role: lan, address: 192.0.2.4, method: tcp, port: 443}
+# Set internet_targets: [] for isolated VMs or passive-only monitoring.
+internet_targets:
+  - {name: Cloudflare, role: internet, address: 1.1.1.1, method: tcp, port: 443}
+  - {name: Google DNS, role: internet, address: 8.8.8.8, method: tcp, port: 53}

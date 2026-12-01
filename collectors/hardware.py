@@ -31,13 +31,14 @@ def identity():
     }
 
 
-def counters():
+def counters(*, include_thermal=True):
     cpu = Path("/sys/devices/system/cpu")
     edac = Path("/sys/devices/system/edac/mc")
     # Package counters are replicated per logical CPU. Keep one readable
     # representative per package and one core counter per physical core.
     throttle = {}
-    for path in sorted(cpu.glob("cpu[0-9]*/thermal_throttle/*_throttle_count")):
+    throttle_paths = sorted(cpu.glob("cpu[0-9]*/thermal_throttle/*_throttle_count")) if include_thermal else ()
+    for path in throttle_paths:
         topology = path.parent.parent / "topology"
         package = read(topology / "physical_package_id")
         core = read(topology / "core_id")

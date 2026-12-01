@@ -121,6 +121,10 @@ Installation creates and enables the non-root service. The first start uses Tele
 
 On a separate observer VM, [configure the availability monitor](docs/FLEET_DEPLOYMENT.md) with the private IP and expected TCP port of each target. It sends a critical connectivity alert after three consecutive failed probes and a recovery event after two successful probes. The availability observer and the per-VM CPU agents can send to the same Telegram group.
 
+## RAM, graphics and power supply monitoring
+
+Run `python3 main.py --components --no-telegram` to add RAM, GPU and PSU status to the CPU output. Add `--storage` for drives. For VM deployment, the installed CPU service enables the extra collectors when `COMPONENTS_ENABLED=true`. See the [component monitoring guide](docs/COMPONENT_MONITORING.md) for the data sources, rules and hardware access requirements.
+
 ## HDD and SSD monitoring
 
 The storage agent uses read-only `smartctl` queries and evaluates each drive independently. It polls once at startup and every **60 seconds** by default. Run CPU and storage together with `python3 main.py --storage`. If your user cannot read SMART, run `sudo -v` in the same terminal and add `--storage-sudo`. Add `--samples 4 --no-telegram` for a short local check without sending messages. For continuous deployment, see the [storage setup guide](docs/STORAGE_MONITORING.md).
@@ -159,6 +163,70 @@ The rules in [storage_rules.yaml](config/storage_rules.yaml) use the following t
 
 Reallocation and media error counts are cumulative. A drive can trigger a warning on its first poll because of previously recorded errors. Review its history and vendor guidance. Missing data cannot confirm recovery. The combined Telegram startup message shows each drive's first reading. Warning, critical, and verified-recovery messages are separate and include the server, drive, and rule.
 
+## Network health monitoring
+
+The network module runs independently via `network.py` or alongside the other agents via `main.py --network`. It uses the same per-resource rule timers, severity precedence, recovery checks, and Telegram delivery. Telegram receives a separate **Network Health Report** at startup. The hardware startup report remains separate. Incident messages identify the server and affected interface or configured endpoint.
+
+| Area | Parameters and checks |
+| --- | --- |
+| LAN interfaces | Administrative and carrier/link state, link speed, duplex, MTU, IP addresses and masks, RX/TX bytes, errors, drops, derived rates and estimated link utilization |
+| Host routing and DNS | IPv4 and IPv6 default routes from procfs, gateway and interface, and configured name servers from `/etc/resolv.conf` |
+| Router, switch, firewall and LAN services | Latency and reachability to administrator-configured IPs using a single ICMP echo or TCP connection to the configured port |
+| DHCP | On configured DHCP interfaces, the readable IPv4 lease address, backend, server identifier when exposed, and whether the lease address matches the interface |
+| Local firewall | Optional read-only check for an nftables input filter hook. Requires permission to list the local ruleset. |
+
+Edit [network.yaml](config/network.yaml) with the interfaces and endpoints that belong to your deployment. `interfaces` can be empty to select a default-route adapter or a visible active adapter. List any DHCP-dependent interfaces in `dhcp_interfaces`. Enable `require_default_route` only where a default route is expected. Enable `check_local_firewall` only where nftables input filtering is expected. The default inventory sends no router, switch, firewall or LAN endpoint probes until you configure targets. The separate `internet_targets` list enables the public Internet checks below.
+
+| Default rule | Behavior |
+| --- | --- |
+| LAN link down | WARNING after 10 seconds and CRITICAL after 30 seconds |
+| Configured endpoint unreachable | WARNING after 20 seconds and CRITICAL after 40 seconds |
+| Interface errors or drops | WARNING after 30 seconds at ≥1 error/s or ≥10 drops/s in either direction |
+| Probe latency or link saturation | WARNING at ≥100 ms for 30 seconds or ≥85% link utilization for 60 seconds |
+| All Internet probes fail | **INTERNET DOWN** after 15 seconds |
+| Required route missing | CRITICAL after 20 seconds |
+| DHCP address missing or mismatched, or expected nftables input hook absent | WARNING after 15 seconds |
+| Required observations unavailable | Data-unavailable alert after three intervals |
+| Recovery | Verified after 30 seconds of valid, stable clear readings |
+
+The complete thresholds, clear conditions and actions are in [network_rules.yaml](config/network_rules.yaml). A failed endpoint check describes reachability from the observer. It cannot establish whether a network device has lost power, a firewall rule blocked traffic, or a specific port or upstream service failed. Switch port counters, router tables beyond the host, and firewall policy correctness require a separate authenticated management source. The local DHCP check uses lease evidence and does not transmit DHCP discovery. The configured DNS server list describes configuration and does not test DNS resolution. Missing or inaccessible fields remain unavailable.
+
+### Run locally
+
+```bash
+# Network only, without writing to PostgreSQL or sending Telegram alerts
+python3 network.py --samples 2 --no-telegram --no-database
+
+# Combined report with PostgreSQL and Telegram enabled by .env
+sudo -v
+python3 main.py --network --components --storage --storage-sudo
+```
+
+Use `--no-telegram --no-database` to disable delivery and database writes. This still runs configured probes. To run a passive-only check, set both `targets: []` and `internet_targets: []` in the test inventory. Network logs are under `logs/network/`.
+
+### Internet outage alerts
+
+With network monitoring enabled, the defaults use two independent outbound TCP checks, Cloudflare `1.1.1.1:443` and Google Public DNS `8.8.8.8:53`. One reachable target is enough to keep the Internet resource reachable. All probes must fail continuously for 15 seconds to trigger **INTERNET DOWN**. A probe the observer could not execute is treated as unavailable. When a target becomes reachable again, **INTERNET RESTORED** follows 30 seconds of stable readings. Choose targets and ports allowed by your VM's egress policy. Set `internet_targets: []` on intentionally isolated hosts. [Cloudflare DNS over HTTPS](https://developers.cloudflare.com/1.1.1.1/encryption/dns-over-https/) · [Google Public DNS](https://developers.google.com/speed/public-dns/docs/using)
+
+If Telegram is reachable when the rule activates, it receives the alert then. If the outage also cuts access to Telegram, the agent records the outage immediately and keeps the alert in a local outbox. It retries delivery in order, including after a process restart. Expect the outage alert to arrive after connectivity returns in that case. For real-time alerts when the monitored VM cannot reach Telegram, use an observer with an independent Internet connection and a separate way to check that site or VM.
+
+### Deploy on project VMs
+
+Install `python3-venv`, `iproute2`, and `postgresql-client` on Ubuntu. Install `iputils-ping` for ICMP or `nftables` for the optional firewall check. Run `sudo ./scripts/install.sh` on a new VM or `sudo ./scripts/update.sh` on an existing installation. Set `NETWORK_ENABLED=true` and, if wanted, `COMPONENTS_ENABLED=true` in `/etc/cpu-health-agent/agent.env`. Configure the per-VM inventory in `/etc/cpu-health-agent/network.yaml`, keep each VM's persistent ID distinct and restart with `sudo systemctl restart cpu-health-agent`. For SMART on physical storage hosts, enable the separate storage service. An external observer still handles alerts when a VM itself is unreachable.
+
+## PostgreSQL event storage
+
+The agent uses `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER` and `DB_PASSWORD` from `.env` locally or `/etc/cpu-health-agent/agent.env` under systemd. Complete connection settings enable PostgreSQL automatically unless `DB_ENABLED=false`. The environment template defaults to disabled, so set `DB_ENABLED=true` when provisioning from it. The PostgreSQL client (`psql`) must be installed. For a verified TLS deployment set `DB_SSLMODE=verify-full` and set `DB_SSLROOTCERT` to the readable CA certificate when needed.
+
+The database table `public.agent_health_events` uses a unique event UUID and indexed observation time, server identity and domain. It stores CPU, GPU, RAM, PSU, storage, network and availability observations plus rule decisions and notification outcomes. Complete readings and availability reasons are retained in JSONB. Combined monitoring uses a shared background writer. Rotating JSONL remains available independently of the database, and the agent does not send simulation events to PostgreSQL.
+
+```bash
+python3 main.py --check-database --no-telegram
+python3 main.py --replay-database logs --no-telegram
+```
+
+The first command checks login without writing events. The second imports existing real logs and can be rerun without duplicating event UUIDs. If the database role cannot create tables and indexes, apply [schema.sql](database/schema.sql) using an authorized database account and set `DB_AUTO_CREATE=false`. The writer role needs INSERT access, schema access, and permission to create temporary tables. Set retention and backups in PostgreSQL according to your deployment. JSONL rotation continues to use its configured local limits. Database failures or a full queue leave a copy in JSONL for replay while that file is retained. [PostgreSQL psql documentation](https://www.postgresql.org/docs/current/app-psql.html)
+
 ## Testing, troubleshooting and limits
 
 See [TESTING.md](docs/TESTING.md) for actual passive hardware results, automated checks and optional supervised load testing.
@@ -172,7 +240,7 @@ See [TESTING.md](docs/TESTING.md) for actual passive hardware results, automated
 - Sustained findings are threshold observations, not failure predictions. Intervals between samples are unobserved, and an abrupt restart resets incident timers, delivery cooldowns and recovery progress.
 - If the `transitions` package is unavailable, the same explicit state graph runs through the built-in FSM backend. The startup event records the selected backend.
 
-Future collectors can extend the observation contract for RAM, network and application health. Each domain can use its own rules, FSM and verification interval.
+Future collectors can extend the observation contract for application health and authenticated network-device telemetry. Each domain can use its own rules, FSM and verification interval.
 
 ## System diagrams
 

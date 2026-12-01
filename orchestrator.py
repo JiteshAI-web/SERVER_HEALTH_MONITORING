@@ -17,7 +17,7 @@ from models import Observation
 
 
 class Orchestrator:
-    def __init__(self, settings, knowledge, logs, simulate=False, *, storage_snapshot=None):
+    def __init__(self, settings, knowledge, logs, simulate=False, *, storage_snapshot=None, component_snapshot=None):
         self.settings = settings
         self.logs = logs
         self.simulate = simulate
@@ -25,19 +25,22 @@ class Orchestrator:
         self.data_alerted = False
         self.startup_reported = False
         self.storage_snapshot = storage_snapshot
+        self.component_snapshot = component_snapshot
         self.analysis = AnalysisAgent(settings)
         self.reasoning = ReasoningAgent(knowledge, settings)
         self.decision = DecisionAgent(VerificationAgent(knowledge.recovery))
         self.maintenance = MaintenanceAgent(knowledge)
         self.notifications = NotificationAgent(settings, logs, simulate)
 
-    def alert(self, key, title, state, observation, values, severity=None, plan=None, *, storage=None):
-        message = format_alert(self.settings, title, state, observation.timestamp, values, plan, storage=storage)
+    def alert(self, key, title, state, observation, values, severity=None, plan=None, *, storage=None, components=None):
+        message = format_alert(self.settings, title, state, observation.timestamp, values, plan, storage=storage, components=components)
         evidence = {name: values.get(name) for name in ("utilization_pct", "temperature_c", "normalized_load")}
         if plan:
             evidence.update(plan.get("supporting_observations", {}))
         if storage is not None:
             evidence["storage"] = storage
+        if components is not None:
+            evidence["components"] = components
         self.notifications.submit(key, message, severity, evidence)
 
     def collect(self):
@@ -97,10 +100,13 @@ class Orchestrator:
         if previous != state:
             self.logs.emit("state_transitions", "health_state_changed", decision,
                            observations=evidence, severity=severity, timestamp=stamp)
-        storage_ready = self.storage_snapshot is None or self.storage_snapshot.done()
-        if data["valid"] and not self.startup_reported and storage_ready:
+        ready = all(snapshot is None or snapshot.done()
+                    for snapshot in (self.storage_snapshot, self.component_snapshot))
+        if data["valid"] and not self.startup_reported and ready:
             drives = self.storage_snapshot.result() if self.storage_snapshot is not None else None
-            self.alert("startup", "CPU HEALTH AGENT STARTED", state, observation, values, storage=drives)
+            components = self.component_snapshot.result() if self.component_snapshot is not None else None
+            self.alert("startup", "CPU HEALTH AGENT STARTED", state, observation, values,
+                       storage=drives, components=components)
             self.startup_reported = True
         for result in active:
             if result.activated:

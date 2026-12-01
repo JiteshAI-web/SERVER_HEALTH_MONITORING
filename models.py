@@ -3,6 +3,7 @@ import os
 import re
 import socket
 from pathlib import Path
+from typing import Literal
 from uuid import uuid4
 
 import yaml
@@ -43,8 +44,32 @@ class Settings(BaseModel):
     history_samples: int = Field(180, ge=2, le=10000)
     rolling_seconds: float = Field(60, gt=0)
     baseline_seconds: float = Field(600, gt=0)
+    components_enabled: bool = False
+    component_interval_seconds: float = Field(5, ge=1)
+    psu_hwmon_names: str = ""
+    psu_required: bool = False
+    network_enabled: bool = False
+    db_enabled: bool | None = None
+    db_host: str = ""
+    db_port: int = Field(5432, ge=1, le=65535)
+    db_name: str = ""
+    db_user: str = ""
+    db_password: SecretStr = SecretStr("")
+    db_sslmode: Literal["disable", "prefer", "require", "verify-ca", "verify-full"] = "prefer"
+    db_sslrootcert: str = ""
+    db_auto_create: bool = True
+    psu_source: Literal["auto", "hwmon", "ipmi"] = "auto"
     top_processes: int = Field(5, ge=0, le=30)
     stale_interval_factor: float = Field(2.5, gt=1)
+
+    @model_validator(mode="after")
+    def database_settings(self):
+        configured = all(value.strip() for value in (self.db_host, self.db_name, self.db_user))
+        if self.db_enabled is None:
+            self.db_enabled = configured and bool(self.db_password.get_secret_value())
+        if self.db_enabled and not configured:
+            raise ValueError("Enabled PostgreSQL requires DB_HOST, DB_NAME and DB_USER")
+        return self
 
     @model_validator(mode="after")
     def telegram_credentials(self):
@@ -56,7 +81,7 @@ class Settings(BaseModel):
         return self
 
 
-def load_settings(path: Path, env_file: Path, telegram_off: bool) -> Settings:
+def load_settings(path: Path, env_file: Path, telegram_off: bool, database_off: bool = False) -> Settings:
     data = yaml.safe_load(path.read_text())
     if data is None:
         data = {}
@@ -68,6 +93,8 @@ def load_settings(path: Path, env_file: Path, telegram_off: bool) -> Settings:
             data[key] = env[key.upper()]
     if telegram_off:
         data["telegram_enabled"] = False
+    if database_off:
+        data["db_enabled"] = False
     return Settings.model_validate(data)
 
 

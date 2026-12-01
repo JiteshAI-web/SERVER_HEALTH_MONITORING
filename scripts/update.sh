@@ -29,7 +29,9 @@ cleanup() {
 }
 trap cleanup EXIT
 chmod 0755 "$release"
-install -m 0644 "$source_dir"/{main.py,availability.py,storage.py,models.py,orchestrator.py,requirements.txt} "$release/"
+install -m 0644 "$source_dir"/{main.py,availability.py,storage.py,components.py,network.py,models.py,orchestrator.py,requirements.txt} "$release/"
+install -d "$release/database"
+install -m 0644 "$source_dir/database/schema.sql" "$release/database/"
 for package in agents collectors rules fsm utils; do
     install -d "$release/$package"
     install -m 0644 "$source_dir/$package/"*.py "$release/$package/"
@@ -37,8 +39,18 @@ done
 python3 -m venv "$release/.venv"
 "$release/.venv/bin/python" -m pip install --disable-pip-version-check -r "$release/requirements.txt"
 conf=/etc/cpu-health-agent
+for name in network.yaml network_rules.yaml; do
+    if [[ ! -e "$conf/$name" ]]; then
+        install -m 0640 -o root -g cpu-health-agent "$source_dir/config/$name" "$conf/$name"
+    fi
+done
+if [[ ! -e "$conf/component_rules.yaml" ]]; then
+    install -m 0640 -o root -g cpu-health-agent "$source_dir/config/component_rules.yaml" "$conf/component_rules.yaml"
+fi
 "$release/.venv/bin/python" -B "$release/main.py" --check-config \
-    --settings "$conf/settings.yaml" --rules "$conf/rules.yaml" --env-file "$conf/agent.env"
+    --settings "$conf/settings.yaml" --rules "$conf/rules.yaml" --env-file "$conf/agent.env" \
+    --component-rules "$conf/component_rules.yaml" \
+    --network-config "$conf/network.yaml" --network-rules "$conf/network_rules.yaml"
 if [[ -e "$conf/availability.yaml" ]]; then
     "$release/.venv/bin/python" -B "$release/availability.py" --check-config \
         --settings "$conf/settings.yaml" --targets "$conf/availability.yaml" --env-file "$conf/agent.env"
