@@ -1,0 +1,25 @@
+[Unit]
+Description=Datacenter fleet health dashboard
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/etc/cpu-health-agent/dashboard.env
+
+[Service]
+Type=exec
+User=cpu-health-agent
+Group=cpu-health-agent
+WorkingDirectory=/opt/cpu-health-agent/current
+ExecStart=/opt/cpu-health-agent/current/.venv/bin/python -B -m dashboard --env-file /etc/cpu-health-agent/dashboard.env --settings /etc/cpu-health-agent/settings.yaml --port 8080
+Restart=on-failure
+RestartSec=5s
+UMask=0027
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+
+[Install]
+WantedBy=multi-user.target

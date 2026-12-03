@@ -3,7 +3,7 @@ set -euo pipefail
 umask 022
 source_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 base=/opt/cpu-health-agent
-services=(cpu-health-agent.service cpu-health-availability.service cpu-health-storage.service)
+services=(cpu-health-agent.service cpu-health-availability.service cpu-health-storage.service cpu-health-dashboard.service)
 running=()
 
 if [[ $EUID -ne 0 ]]; then
@@ -31,7 +31,12 @@ trap cleanup EXIT
 chmod 0755 "$release"
 install -m 0644 "$source_dir"/{main.py,availability.py,storage.py,components.py,network.py,models.py,orchestrator.py,requirements.txt} "$release/"
 install -d "$release/database"
-install -m 0644 "$source_dir/database/schema.sql" "$release/database/"
+install -m 0644 "$source_dir/database/"*.sql "$release/database/"
+install -d "$release/scripts"
+install -m 0644 "$source_dir/scripts/rollout-db.py" "$release/scripts/"
+install -d "$release/dashboard/web"
+install -m 0644 "$source_dir/dashboard/"*.py "$release/dashboard/"
+install -m 0644 "$source_dir/dashboard/web/"* "$release/dashboard/web/"
 for package in agents collectors rules fsm utils; do
     install -d "$release/$package"
     install -m 0644 "$source_dir/$package/"*.py "$release/$package/"

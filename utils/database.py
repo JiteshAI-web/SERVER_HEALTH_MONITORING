@@ -69,9 +69,9 @@ def copy_payload(batch):
     return INSERT + buffer.getvalue() + FINISH
 
 
-def run_psql(cfg, binary, sql):
+def run_psql(cfg, binary, sql, *, output=False):
     if not binary:
-        return False
+        return None if output else False
     # An explicit local client invocation avoids shell and command-line secrets.
     env = {k: v for k, v in os.environ.items() if not k.startswith("PG")}
     env.update(PGHOST=cfg.db_host, PGPORT=str(cfg.db_port), PGDATABASE=cfg.db_name,
@@ -80,12 +80,14 @@ def run_psql(cfg, binary, sql):
     if cfg.db_sslrootcert:
         env["PGSSLROOTCERT"] = cfg.db_sslrootcert
     try:
-        process = subprocess.run([binary, "-X", "-w", "-q", "-v", "ON_ERROR_STOP=1"],
-                                 input=sql, text=True, stdout=subprocess.DEVNULL,
+        process = subprocess.run([binary, "-X", "-w", "-q", "-A", "-t", "-v", "ON_ERROR_STOP=1"],
+                                 input=sql, text=True, stdout=subprocess.PIPE if output else subprocess.DEVNULL,
                                  stderr=subprocess.DEVNULL, env=env, timeout=8, check=False)
+        if output:
+            return process.stdout.strip() if process.returncode == 0 else None
         return process.returncode == 0
     except (OSError, subprocess.SubprocessError):
-        return False
+        return None if output else False
 
 
 def check_connection(settings):

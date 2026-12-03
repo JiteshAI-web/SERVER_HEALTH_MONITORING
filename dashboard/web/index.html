@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Live health and incidents across your monitored fleet">
+  <title>Fleet Health · Datacenter Operations</title>
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/app.js"></script>
+</head>
+<body>
+  <aside class="sidebar">
+    <a href="#overview" class="brand"><span class="brand-mark" aria-hidden="true">▦</span><span>Fleet Health<small>Datacenter operations</small></span></a>
+    <nav aria-label="Dashboard sections">
+      <a href="#overview">Overview</a><a href="#servers">Servers</a><a href="#incidents">Incidents</a>
+    </nav>
+    <div class="sidebar-footer"><span class="signal" id="signal"></span><span id="connection">Connecting</span></div>
+  </aside>
+  <main id="overview">
+    <header class="page-header">
+      <div><p class="eyebrow">OPERATIONS OVERVIEW</p><h1>Datacenter health</h1><p class="subtitle">Server availability, hardware health, and network incidents.</p></div>
+      <div class="refresh"><span id="updated">Waiting for data</span><button id="refresh" type="button">Refresh</button></div>
+    </header>
+    <p id="error" class="error" role="status" hidden></p>
+    <section id="summary" class="summary" aria-label="Fleet summary"></section>
+    <section id="servers" class="panel">
+      <header class="panel-header"><div><h2>Server fleet</h2><p>Latest checks reported by each monitoring agent.</p></div>
+        <div class="filters"><input id="search" type="search" placeholder="Search servers…" aria-label="Search servers">
+        <select id="filter" aria-label="Filter servers"><option value="">All statuses</option><option>Online</option><option>Unreachable</option><option>Stale</option><option>Awaiting agent</option></select></div>
+      </header>
+      <div class="scroller"><table><thead><tr><th>Server</th><th>Availability</th><th>Health</th><th>CPU</th><th>RAM used</th><th>Network</th><th>Graphics</th><th>Last seen</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody id="server-rows"></tbody></table></div>
+      <p class="empty" id="server-empty">Waiting for server observations.</p>
+    </section>
+    <section id="incidents" class="panel">
+      <header class="panel-header"><div><h2>Recent incidents</h2><p>Rule activations and availability events from the last seven days.</p></div></header>
+      <div id="incident-rows"></div><p id="incident-empty" class="empty">Waiting for incident data.</p>
+    </section>
+  </main>
+  <dialog id="rename"><form id="rename-form">
+    <h2>Rename server</h2><p id="rename-id"></p>
+    <label for="name">Display name</label><input id="name" name="name" maxlength="80" required>
+    <p id="rename-error" class="error" role="alert" hidden></p>
+    <div class="dialog-actions"><button id="cancel" type="button">Cancel</button><button class="primary" type="submit">Save name</button></div>
+  </form></dialog>
+</body>
+</html>

@@ -371,3 +371,7 @@ flowchart LR
 - [PyYAML documentation](https://pyyaml.org/wiki/PyYAMLDocumentation)
 - [Telegram Bot API](https://core.telegram.org/bots/api)
 - [systemd service units](https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html)
+
+## Fleet dashboard
+
+The private fleet dashboard uses the same PostgreSQL event store as the agents. It shows server availability, rule health, CPU, RAM, network, graphics visibility, and recent incidents. Admins can rename servers by persistent ID. Executives can sign in with the read-only viewer account. The [dashboard deployment guide](docs/DASHBOARD_DEPLOYMENT.md) covers the database VM, dashboard VM, per-VM agents, and independent observer.

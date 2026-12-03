@@ -26,6 +26,7 @@ class Target(BaseModel):
     name: str = Field(min_length=1, max_length=80, pattern=r"^[A-Za-z0-9][A-Za-z0-9_. -]*$")
     address: ipaddress.IPv4Address | ipaddress.IPv6Address
     port: int = Field(22, ge=1, le=65535)
+    target_server_id: str | None = Field(None, min_length=1, max_length=128)
 
 
 class AvailabilityConfig(BaseModel):

@@ -5,7 +5,7 @@ if [[ $EUID -ne 0 ]]; then
     echo "Run with sudo to uninstall the system service." >&2
     exit 1
 fi
-for service in cpu-health-storage.service cpu-health-availability.service cpu-health-agent.service; do
+for service in cpu-health-dashboard.service cpu-health-storage.service cpu-health-availability.service cpu-health-agent.service; do
     unit="/etc/systemd/system/$service"
     if [[ -f $unit ]]; then
         systemctl disable --now "$service"

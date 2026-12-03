@@ -7,3 +7,4 @@ targets:
   - name: project-vm-01
     address: 192.0.2.10
     port: 22
+    # target_server_id: Copy the exact agent ID from this VM.
