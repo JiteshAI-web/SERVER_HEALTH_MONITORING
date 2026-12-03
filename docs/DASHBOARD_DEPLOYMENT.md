@@ -88,3 +88,14 @@ python3 scripts/rollout-db.py --dashboard admin@dashboard-vm
 ```
 
 Add `--restart` to reload settings in services already running. Services with Telegram enabled may emit their regular startup report. The dashboard flag selects `dashboard.env` and preserves its local dashboard passwords. When a shared database login is used for the dashboard as well as agents, that role needs both the event-writer and dashboard table permissions. Deploy one VM first and check its database connection before expanding the rollout.
+
+## Enable one VM from its tested local configuration
+
+Stop the foreground monitor first. After the VM has passed its local pilot and the PostgreSQL owner has created the event table, run this on the VM:
+
+```bash
+sudo ./scripts/enable-vm-monitoring.sh
+journalctl -u cpu-health-agent -f
+```
+
+The script stages the release, imports recognized settings from the local `.env`, and preserves the installed server ID or the existing foreground ID. It requires database and Telegram settings, enables CPU, component and network monitoring, checks database writer privileges without inserting data, validates the rules, and starts the service at boot. Its database migration setting is off. Host-specific network settings reside in `/etc/cpu-health-agent/network.yaml` after installation. Configure the external observer separately for VM outages. SMART monitoring remains in the separate storage service where drive access is available.
