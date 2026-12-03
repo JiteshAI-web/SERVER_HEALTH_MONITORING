@@ -37,6 +37,7 @@ SELECT json_build_object(
     'aliases', coalesce((SELECT json_object_agg(server_id, display_name) FROM public.agent_server_aliases), '{}'::json)
 );
 """
+OPTIONAL = {"GPU", "PSU"}
 ORDER = {"CRITICAL": 5, "WARNING": 4, "UNKNOWN": 3, "INITIALIZING": 3, "RECOVERY": 2, "HEALTHY": 1}
 
 
@@ -124,16 +125,57 @@ def build_fleet(data, stale_after, now=None):
             if probe["result"].get("state") == "UNREACHABLE":
                 availability = "Unreachable"
         states = {}
+        resource_states = {}
         for row in rows:
             if not row["channel"].endswith("decisions"):
                 continue
-            domain = row["observations"].get("domain") or row["domain"]
+            domain = row["observations"].get("domain") or row["result"].get("domain") or row["domain"]
+            state = row["result"].get("state")
+            if row["event_type"] == "component_not_exposed":
+                continue
             if not fresh(row, max(stale_after, 180) if domain == "DISK" else stale_after):
                 continue
-            state = row["result"].get("state")
+            resource_states[domain, row["resource"]] = state
             if ORDER.get(state, 0) > ORDER.get(states.get(domain), 0):
                 states[domain] = state
+        details = []
+        for row in rows:
+            domain = row["observations"].get("domain") or row["result"].get("domain") or row["domain"]
+            if row["event_type"] == "component_not_exposed" and domain in OPTIONAL and domain not in states and online:
+                details.append({"domain": domain, "resource": None, "state": "NOT EXPOSED",
+                                "metrics": {}, "unavailable": {}, "reason": row["result"].get("reason"),
+                                "at": row["observed_at"]})
+            elif row["channel"].endswith("_metrics"):
+                current = fresh(row, max(stale_after, 180) if domain == "DISK" else stale_after)
+                state = resource_states.get((domain, row["resource"]), "UNKNOWN") if current else "STALE"
+                obs = row["observations"]
+                detail = {"domain": domain, "resource": row["resource"], "state": state, "at": row["observed_at"],
+                          "metrics": obs.get("metrics", {}) if current else {},
+                          "unavailable": obs.get("unavailable", {}) if current else {},
+                          "reason": None if current else "Last reading is outside the freshness window."}
+                if domain == "NET" and current:
+                    network = obs.get("details", {})
+                    detail["network"] = {key: network[key] for key in
+                                         ("addresses", "routes", "probe", "internet_probes") if key in network}
+                details.append(detail)
+        if availability == "Unreachable":
+            health = "CRITICAL"
+        elif not online:
+            health = "UNKNOWN"
+        else:
+            known = [state for domain, state in states.items()
+                     if domain not in OPTIONAL or state not in {"UNKNOWN", "INITIALIZING"}]
+            if "CPU" not in states:
+                known.append("UNKNOWN")
+            health = max(known, key=ORDER.get, default="UNKNOWN")
         cpu_values = cpu["observations"].get("metrics", {}) if online else {}
+        filesystems = (cpu["observations"].get("details", {}).get("filesystems") or {}) if online else {}
+        disk_sample = filesystems.get("sampled_at")
+        if disk_sample and not fresh({"observed_at": disk_sample}, max(stale_after, 95)):
+            filesystems = {"reason": "Filesystem sample is stale.", "sampled_at": disk_sample, "mounts": []}
+        mounts = filesystems.get("mounts", [])
+        busiest = max((row for row in mounts if row.get("used_pct") is not None),
+                      key=lambda row: row["used_pct"], default=None)
         ram = next((row["observations"].get("metrics", {}) for row in rows
                     if row["channel"] == "component_metrics" and row["domain"] == "RAM"
                     and fresh(row, stale_after)), {})
@@ -141,16 +183,26 @@ def build_fleet(data, stale_after, now=None):
                and fresh(row, stale_after)]
         absent = any(row["event_type"] == "component_not_exposed" and row["result"].get("domain") == "GPU"
                      for row in rows)
+        smps_state = states.get("PSU")
+        if smps_state == "HEALTHY":
+            smps = "OK"
+        elif smps_state in {"WARNING", "CRITICAL", "RECOVERY"}:
+            smps = smps_state
+        else:
+            smps = "Power available" if availability == "Online" else "Unknown"
         servers.append({
             "id": server_id, "name": data["aliases"].get(server_id, name), "reported_name": name,
             "group": (cpu or latest or {}).get("server_group", "Unassigned"),
             "availability": availability, "last_seen": cpu["observed_at"] if cpu else None,
             "cpu": cpu_values.get("utilization_pct"), "temperature": cpu_values.get("temperature_c"),
             "ram_available": ram.get("memory_available_pct"), "gpu": "Yes" if gpu else
-                "Not exposed" if absent and online else "Unknown",
-            "network": states.get("NET"), "health": "CRITICAL" if availability == "Unreachable" else
-                max(states.values(), key=ORDER.get, default="UNKNOWN") if online else "UNKNOWN",
-            "states": states,
+                "No" if absent and online else "Unknown",
+            "network": states.get("NET"), "health": health,
+            "storage": {"sampled_at": filesystems.get("sampled_at"), "mounts": mounts, "busiest": busiest,
+                        "reason": filesystems.get("reason") or (
+                            "No filesystem readings from this agent yet." if online and not mounts else
+                            "Server readings are not current." if not online else None)},
+            "smps": smps, "states": states, "details": details,
         })
     names = {server["id"]: server["name"] for server in servers}
     incidents = []

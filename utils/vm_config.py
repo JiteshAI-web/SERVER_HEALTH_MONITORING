@@ -10,7 +10,7 @@ from models import Settings, load_settings
 from utils.database import run_psql
 
 
-def resolved_agent_env(source, deployed, local_identity, deployed_identity):
+def resolved_agent_env(source, deployed, local_identity, deployed_identity, *, telegram=True):
     previous = dotenv_values(deployed)
     local = dotenv_values(source)
     keys = {field.upper() for field in Settings.model_fields}
@@ -26,7 +26,7 @@ def resolved_agent_env(source, deployed, local_identity, deployed_identity):
     identity = (chosen(previous.get("SERVER_ID")) or saved_id(deployed_identity)
                 or chosen(local.get("SERVER_ID")) or saved_id(local_identity))
     values["SERVER_ID"] = identity
-    values.update(DB_ENABLED="true", DB_AUTO_CREATE="false", TELEGRAM_ENABLED="true",
+    values.update(DB_ENABLED="true", DB_AUTO_CREATE="false", TELEGRAM_ENABLED="true" if telegram else "false",
                   COMPONENTS_ENABLED="true", NETWORK_ENABLED="true")
     if any(any(character in value for character in ("\r", "\n", "\x00")) or "${" in value
            for value in values.values()):
@@ -46,13 +46,15 @@ def main():
     parser.add_argument("--deployed", type=Path)
     parser.add_argument("--local-id", type=Path)
     parser.add_argument("--service-id", type=Path)
+    parser.add_argument("--no-telegram", action="store_true")
     args = parser.parse_args()
     try:
         if args.source is not None:
-            values = resolved_agent_env(args.source, args.deployed, args.local_id, args.service_id)
+            values = resolved_agent_env(args.source, args.deployed, args.local_id, args.service_id,
+                                        telegram=not args.no_telegram)
             args.env.write_text("".join(f"{key}={quoted(value)}\n" for key, value in values.items()))
         settings = load_settings(args.settings, args.env, telegram_off=False)
-        if not settings.db_enabled or not settings.telegram_enabled:
+        if not settings.db_enabled or (not args.no_telegram and not settings.telegram_enabled):
             raise ValueError("Enable PostgreSQL and Telegram for fleet monitoring.")
         if args.source is None:
             access = run_psql(settings, shutil.which("psql"), """
@@ -69,8 +71,10 @@ def main():
                 print(f"Database writer preflight failed: {access or 'connection failed'}.")
                 return 1
             print("Database writer preflight passed.")
-    except ValidationError:
-        print("Invalid agent configuration. Check the database and Telegram values in the source .env.")
+    except ValidationError as error:
+        for issue in error.errors(include_url=False, include_input=False, include_context=False):
+            setting = ".".join(str(part).upper() for part in issue["loc"]) or "Agent settings"
+            print(f"{setting}: {issue['msg']}")
         return 1
     except (OSError, ValueError) as error:
         print(f"Agent setup failed: {error}")

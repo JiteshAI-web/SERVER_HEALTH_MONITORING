@@ -45,7 +45,7 @@ def test_old_outage_is_not_shown_as_current_and_gpu_no_is_evidence_based():
                  result={"domain": "GPU", "state": "UNKNOWN"})
     result = build_fleet({"latest": [record(), gpu], "observer": [old], "incidents": [], "aliases": {}}, 45, NOW)
     assert result["servers"][0]["availability"] == "Online"
-    assert result["servers"][0]["gpu"] == "Not exposed"
+    assert result["servers"][0]["gpu"] == "No"
 
 
 def test_sql_alias_input_does_not_appear_in_query():
@@ -96,3 +96,52 @@ def test_dashboard_preflight_reports_missing_aliases(monkeypatch):
                         '{"agent_health_events":"readable","agent_server_aliases":"missing"}')
     with pytest.raises(RuntimeError, match="public.agent_server_aliases: missing"):
         data.FleetStore(Settings()).check_read_access()
+
+
+def test_optional_unknown_keeps_rule_health_and_reports_sensor_reasons():
+    cpu = record()
+    cpu_state = record(channel="agent_decisions", event_type="health_decision", result={"state": "HEALTHY"})
+    gpu = record(channel="component_metrics", domain="GPU", resource="card1",
+                 evidence={"metrics": {"gpu_temperature_c": None, "gpu_utilization_pct": 0},
+                           "unavailable": {"gpu_temperature_c": "driver does not expose temperature"}})
+    state = record(channel="component_decisions", domain="GPU", resource="card1", result={"state": "UNKNOWN"})
+    absent = record(channel="component_decisions", event_type="component_not_exposed",
+                    result={"domain": "PSU", "state": "UNKNOWN", "reason": "No supported device"})
+    fleet = {"latest": [cpu, cpu_state, gpu, state, absent], "observer": [], "incidents": [], "aliases": {}}
+    vm = build_fleet(fleet, 45, NOW)["servers"][0]
+    assert vm["health"] == "HEALTHY"
+    assert vm["smps"] == "Power available"
+    assert vm["gpu"] == "Yes"
+    detail = next(row for row in vm["details"] if row["domain"] == "GPU")
+    assert detail["metrics"]["gpu_utilization_pct"] == 0
+    assert detail["unavailable"]["gpu_temperature_c"] == "driver does not expose temperature"
+    state["result"]["state"] = "CRITICAL"
+    assert build_fleet(fleet, 45, NOW)["servers"][0]["health"] == "CRITICAL"
+
+
+def test_smps_sensor_health_takes_precedence_over_power_inference():
+    cpu = record()
+    state = record(channel="component_decisions", domain="PSU", resource="local-bmc",
+                   result={"state": "CRITICAL"})
+    data = {"latest": [cpu, state], "observer": [], "incidents": [], "aliases": {}}
+    server = build_fleet(data, 45, NOW)["servers"][0]
+    assert server["smps"] == "CRITICAL"
+    assert server["health"] == "CRITICAL"
+    state["result"]["state"] = "HEALTHY"
+    assert build_fleet(data, 45, NOW)["servers"][0]["smps"] == "OK"
+    data["latest"] = [record(seconds=100)]
+    assert build_fleet(data, 45, NOW)["servers"][0]["smps"] == "Unknown"
+
+
+def test_dashboard_storage_has_busiest_mount_and_checks_age():
+    sample = {"sampled_at": NOW.isoformat(), "mounts": [
+        {"mount": "/", "media": "SSD", "used_pct": 0},
+        {"mount": "/data", "media": "HDD", "used_pct": 74},
+    ]}
+    cpu = record(evidence={"details": {"filesystems": sample}})
+    fleet = {"latest": [cpu], "observer": [], "incidents": [], "aliases": {}}
+    disk = build_fleet(fleet, 45, NOW)["servers"][0]["storage"]
+    assert disk["busiest"]["mount"] == "/data" and len(disk["mounts"]) == 2
+    sample["sampled_at"] = (NOW - timedelta(seconds=120)).isoformat()
+    disk = build_fleet(fleet, 45, NOW)["servers"][0]["storage"]
+    assert disk["busiest"] is None and "stale" in disk["reason"]

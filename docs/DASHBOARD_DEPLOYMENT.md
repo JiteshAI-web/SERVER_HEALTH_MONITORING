@@ -76,7 +76,7 @@ Use one observer on a separate machine with independent egress if possible. For 
 
 A recent agent sample establishes **Online**. No sample within 45 seconds by default is **Stale**. A fresh, debounced observer failure marks the VM endpoint **Unreachable**. A stale observer does not prove an outage. Reachability checks cannot distinguish a powered-off VM from a stopped service or a blocked path. If a VM was discovered by the observer but has not sent CPU data, it shows **Awaiting agent** unless the observer has confirmed a failure. Choose `--stale-seconds` to match longer collection intervals.
 
-**Graphics** shows **Yes** when a GPU resource is observed, **Not exposed** when the collector reports that the VM exposes none, and **Unknown** when there is insufficient data. The network and health columns use the recorded YAML decisions. An incident listing shows what was observed and when. If data cannot reach PostgreSQL or Telegram during an outage, the external observer provides the independent alert path. Existing Internet alerts retain their local retry outbox.
+**Graphics** shows **Yes** when a GPU resource is observed, **No** when the collector reports that the VM exposes none, and **Unknown** when there is insufficient data. The network and health columns use the recorded YAML decisions. An incident listing shows what was observed and when. If data cannot reach PostgreSQL or Telegram during an outage, the external observer provides the independent alert path. Existing Internet alerts retain their local retry outbox.
 
 ## Roll out shared database settings from an existing .env
 
@@ -99,3 +99,13 @@ journalctl -u cpu-health-agent -f
 ```
 
 The script stages the release, imports recognized settings from the local `.env`, and preserves the installed server ID or the existing foreground ID. It requires database and Telegram settings, enables CPU, component and network monitoring, checks database writer privileges without inserting data, validates the rules, and starts the service at boot. Its database migration setting is off. Host-specific network settings reside in `/etc/cpu-health-agent/network.yaml` after installation. Configure the external observer separately for VM outages. SMART monitoring remains in the separate storage service where drive access is available.
+
+### Interpret GPU and SMPS status
+
+Select **Readings** beside a server to see the last stored value, timestamp, and availability reason by component. A GPU can be detected while its driver exposes no temperature, utilization, or VRAM readings. Missing optional GPU or SMPS telemetry is shown in its own column. Overall health reflects the monitored rules. A warning or critical rule for GPU or SMPS still takes precedence. SMPS shows **OK** for a healthy sensor result, or **Power available** inferred from a fresh server heartbeat when the sensor is unavailable. The inferred status does not establish physical supply health or redundancy. Readings outside the freshness window are labeled **STALE**.
+
+A dashboard hosted on another VM reads the same actual observations as long as it can connect to the shared PostgreSQL database and the agents are still writing. Publish through the private HTTPS proxy described above. A static-only web host cannot run the Python dashboard or read the database on its own.
+
+### Filesystem usage
+
+**Storage used** shows the highest percentage among the VM's mounted local block filesystems. **Readings** lists each mount, device, filesystem type, used and available capacity, and sample time. The agent measures capacity without using SMART or sudo. SSD/HDD is based on the backing device's Linux rotational flag, which can be virtualized. SMART health remains a separate physical-drive signal. Update the dashboard and each VM's agent to receive this field. Older agents show **Unavailable** until they send the new readings.

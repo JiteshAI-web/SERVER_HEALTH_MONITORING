@@ -28,7 +28,7 @@
         <div class="filters"><input id="search" type="search" placeholder="Search servers…" aria-label="Search servers">
         <select id="filter" aria-label="Filter servers"><option value="">All statuses</option><option>Online</option><option>Unreachable</option><option>Stale</option><option>Awaiting agent</option></select></div>
       </header>
-      <div class="scroller"><table><thead><tr><th>Server</th><th>Availability</th><th>Health</th><th>CPU</th><th>RAM used</th><th>Network</th><th>Graphics</th><th>Last seen</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody id="server-rows"></tbody></table></div>
+      <div class="scroller"><table><thead><tr><th>Server</th><th>Availability</th><th>Health</th><th>CPU</th><th>RAM used</th><th>Storage used</th><th>Network</th><th>GPU</th><th>SMPS</th><th>Last seen</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody id="server-rows"></tbody></table></div>
       <p class="empty" id="server-empty">Waiting for server observations.</p>
     </section>
     <section id="incidents" class="panel">
@@ -36,6 +36,10 @@
       <div id="incident-rows"></div><p id="incident-empty" class="empty">Waiting for incident data.</p>
     </section>
   </main>
+  <dialog id="readings" class="readings-dialog">
+    <div class="panel-header"><div><h2 id="readings-title">Server readings</h2><p>Latest values and reasons for missing readings.</p></div><button id="close-readings" type="button">Close</button></div>
+    <div id="reading-cards"></div>
+  </dialog>
   <dialog id="rename"><form id="rename-form">
     <h2>Rename server</h2><p id="rename-id"></p>
     <label for="name">Display name</label><input id="name" name="name" maxlength="80" required>

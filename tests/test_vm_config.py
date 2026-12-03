@@ -15,5 +15,7 @@ def test_setup_preserves_dashboard_identity_and_does_not_copy_dashboard_password
     assert "DASHBOARD_ADMIN_PASSWORD" not in values
     assert values["NETWORK_ENABLED"] == "true"
     assert values["DB_AUTO_CREATE"] == "false"
+    disabled = resolved_agent_env(source, deployed, local_id, service_id, telegram=False)
+    assert disabled["TELEGRAM_ENABLED"] == "false"
     service_id.write_text("deployed-id\n")
     assert resolved_agent_env(source, deployed, local_id, service_id)["SERVER_ID"] == "deployed-id"
