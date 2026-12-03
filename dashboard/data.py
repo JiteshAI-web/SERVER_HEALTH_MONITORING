@@ -52,6 +52,26 @@ class FleetStore:
     def initialize(self):
         return run_psql(self.settings, self.psql, (ROOT / "database/dashboard.sql").read_text())
 
+    def check_read_access(self):
+        output = run_psql(self.settings, self.psql, """
+            SELECT json_build_object(
+                'agent_health_events', CASE
+                    WHEN to_regclass('public.agent_health_events') IS NULL THEN 'missing'
+                    WHEN has_table_privilege(to_regclass('public.agent_health_events'), 'SELECT') THEN 'readable'
+                    ELSE 'permission denied' END,
+                'agent_server_aliases', CASE
+                    WHEN to_regclass('public.agent_server_aliases') IS NULL THEN 'missing'
+                    WHEN has_table_privilege(to_regclass('public.agent_server_aliases'), 'SELECT') THEN 'readable'
+                    ELSE 'permission denied' END
+            );
+        """, output=True)
+        if output is None:
+            raise RuntimeError("Could not check the dashboard schema. Verify the PostgreSQL login and access to schema public.")
+        failures = [f"public.{table}: {status}" for table, status in json.loads(output).items()
+                    if status != "readable"]
+        if failures:
+            raise RuntimeError("Dashboard database check failed. " + "; ".join(failures))
+
     def read(self, stale_after):
         result = run_psql(self.settings, self.psql, QUERY, output=True)
         if result is None:

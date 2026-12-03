@@ -153,6 +153,7 @@ def main():
             print("Dashboard schema ready.")
             return 0
         if args.check_db:
+            store.check_read_access()
             fleet = store.read(args.stale_seconds)
             print(f"Dashboard database verified ({len(fleet['servers'])} servers).")
             return 0

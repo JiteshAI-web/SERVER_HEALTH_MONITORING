@@ -86,3 +86,13 @@ def test_rename_permissions_without_network_socket(role, status):
     handler(Fleet(), [("admin", "admin", "pass"), ("viewer", "viewer", "pass")])(socket, ("localhost", 1), None)
     assert socket.output.startswith(f"HTTP/1.0 {status}".encode())
     assert saved == ([("test", "Database VM")] if role == "admin" else [])
+
+
+def test_dashboard_preflight_reports_missing_aliases(monkeypatch):
+    from dashboard import data
+    from models import Settings
+
+    monkeypatch.setattr(data, "run_psql", lambda *args, **kwargs:
+                        '{"agent_health_events":"readable","agent_server_aliases":"missing"}')
+    with pytest.raises(RuntimeError, match="public.agent_server_aliases: missing"):
+        data.FleetStore(Settings()).check_read_access()
