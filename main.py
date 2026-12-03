@@ -13,11 +13,12 @@ from threading import Event
 from pydantic import ValidationError
 from yaml import YAMLError
 
+from agents.filesystem import CHANNELS as FS_CHANNELS, load_filesystem_rules
 from models import ROOT, identify, load_settings
 from orchestrator import Orchestrator
 from rules.schema import load_rules
 from utils.cli import positive_integer
-from utils.logger import EventLogs
+from utils.logger import CHANNELS, EventLogs
 
 
 def main():
@@ -31,6 +32,7 @@ def main():
     parser.add_argument("--check-config", action="store_true", help="Validate configuration without monitoring")
     parser.add_argument("--components", action="store_true", help="Monitor RAM, GPU and power supplies")
     parser.add_argument("--component-rules", type=Path, default=ROOT / "config/component_rules.yaml")
+    parser.add_argument("--filesystem-rules", type=Path, default=ROOT / "config/filesystem_rules.yaml")
     parser.add_argument("--storage", action="store_true", help="Show local HDD and SSD health alongside CPU")
     parser.add_argument("--storage-sudo", action="store_true",
                         help="Run only local smartctl queries through passwordless-in-session sudo")
@@ -83,6 +85,7 @@ def main():
         if simulate:
             settings.monitor_interval_seconds = 5
         knowledge = load_rules(args.rules)
+        filesystem_rules = None if simulate else load_filesystem_rules(args.filesystem_rules)
         component_enabled = not simulate and (args.components or settings.components_enabled)
         component_knowledge = components.load_component_rules(args.component_rules) if component_enabled else None
         network_enabled = not simulate and (args.network or settings.network_enabled)
@@ -103,6 +106,8 @@ def main():
                 print("Component configuration valid for RAM, GPU and PSU")
             if disk_config:
                 print(f"Storage configuration valid for {len(disk_config.targets)} drive(s)")
+            if filesystem_rules:
+                print(f"Filesystem configuration valid ({len(filesystem_rules.rules)} capacity alert rules)")
             print(f"CPU configuration valid ({len(knowledge.rules)} alert rules plus data failure and recovery)")
             return 0
         directory = args.logs_dir / "simulation" if simulate else args.logs_dir
@@ -111,7 +116,7 @@ def main():
         storage_snapshot = Future() if disk_config else None
         component_snapshot = Future() if component_enabled else None
         with ExitStack() as resources:
-            logs = EventLogs(directory, settings)
+            logs = EventLogs(directory, settings, channels=(*CHANNELS, *FS_CHANNELS) if filesystem_rules else CHANNELS)
             resources.callback(logs.close)
             starters = []
             if disk_config:
@@ -147,7 +152,7 @@ def main():
                 task.add_done_callback(lambda _: stop.set())
             try:
                 Orchestrator(settings, knowledge, logs, simulate, storage_snapshot=storage_snapshot,
-                             component_snapshot=component_snapshot).run(stop, args.samples)
+                             component_snapshot=component_snapshot, filesystem_rules=filesystem_rules).run(stop, args.samples)
             finally:
                 stop.set()
                 for task in tasks:

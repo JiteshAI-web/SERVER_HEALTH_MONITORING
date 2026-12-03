@@ -40,7 +40,7 @@ chmod 0640 "$staged"
 runuser -u "$service" -- "$python" -m utils.vm_config --settings "$config/settings.yaml" --env "$staged" "${options[@]}"
 runuser -u "$service" -- "$python" "$release/main.py" --check-config \
     --env-file "$staged" --settings "$config/settings.yaml" --rules "$config/rules.yaml" \
-    --component-rules "$config/component_rules.yaml" \
+    --component-rules "$config/component_rules.yaml" --filesystem-rules "$config/filesystem_rules.yaml" \
     --network-config "$config/network.yaml" --network-rules "$config/network_rules.yaml"
 
 mv -fT -- "$staged" "$config/agent.env"

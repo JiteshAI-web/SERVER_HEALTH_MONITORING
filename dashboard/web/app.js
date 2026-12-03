@@ -106,7 +106,7 @@ const units = {
   utilization_pct: "%", temperature_c: "°C", memory_available_pct: "%",
   memory_available_bytes: " B", memory_total_bytes: " B", swap_used_pct: "%",
   gpu_temperature_c: "°C", gpu_utilization_pct: "%", vram_used_pct: "%",
-  psu_temperature_c: "°C", psu_power_w: " W", latency_ms: " ms",
+  used_pct: "%", psu_temperature_c: "°C", psu_power_w: " W", latency_ms: " ms",
   link_speed_mbps: " Mbps", link_utilization_pct: "%",
 };
 
@@ -140,7 +140,7 @@ function paintReadings() {
   get("reading-cards").replaceChildren(storageCard(vm.storage), ...vm.details.map((item) => {
     const card = make("section", undefined, "reading-card");
     const header = make("div", undefined, "reading-header");
-    header.append(make("strong", [item.domain === "PSU" ? "SMPS" : item.domain, item.resource].filter(Boolean).join(" · ")), badge(item.state));
+    header.append(make("strong", [({PSU: "SMPS", FS: "Filesystem"}[item.domain] || item.domain), item.resource].filter(Boolean).join(" · ")), badge(item.state));
     card.append(header, make("small", time(item.at), "meta"));
     if (item.reason) card.append(make("p", item.reason, "meta"));
     const list = make("dl");
@@ -169,7 +169,7 @@ function paintIncidents() {
     const row = make("article", undefined, "incident");
     const content = make("div");
     content.append(make("strong", item.server + " · " + title(item.event)));
-    const details = [item.domain === "PSU" ? "SMPS" : item.domain, item.resource, item.rule, item.detail].filter(Boolean);
+    const details = [({PSU: "SMPS", FS: "Filesystem"}[item.domain] || item.domain), item.resource, item.rule, item.detail].filter(Boolean);
     if (details.length) content.append(make("p", details.join(" · ")));
     row.append(badge(item.severity), content, make("time", time(item.at), "meta"));
     return row;

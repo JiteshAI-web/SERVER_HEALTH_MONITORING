@@ -14,10 +14,11 @@ from agents.reasoning import ReasoningAgent
 from agents.verification import VerificationAgent
 from collectors.simulation import observations
 from models import Observation
+from agents.filesystem import FilesystemRules
 
 
 class Orchestrator:
-    def __init__(self, settings, knowledge, logs, simulate=False, *, storage_snapshot=None, component_snapshot=None):
+    def __init__(self, settings, knowledge, logs, simulate=False, *, storage_snapshot=None, component_snapshot=None, filesystem_rules=None):
         self.settings = settings
         self.logs = logs
         self.simulate = simulate
@@ -31,6 +32,7 @@ class Orchestrator:
         self.decision = DecisionAgent(VerificationAgent(knowledge.recovery))
         self.maintenance = MaintenanceAgent(knowledge)
         self.notifications = NotificationAgent(settings, logs, simulate)
+        self.filesystem = FilesystemRules(filesystem_rules, settings, logs, self.notifications) if filesystem_rules else None
 
     def alert(self, key, title, state, observation, values, severity=None, plan=None, *, storage=None, components=None):
         message = format_alert(self.settings, title, state, observation.timestamp, values, plan, storage=storage, components=components)
@@ -135,6 +137,8 @@ class Orchestrator:
                     "supporting_observations": data}
             self.alert("data_failure", "CPU MONITORING DATA FAILURE", state, observation, values, "UNKNOWN", plan)
         self.data_alerted = data["active"]
+        if self.filesystem is not None and not stale:
+            self.filesystem.observe(observation, now)
         if previous in {"WARNING", "CRITICAL", "UNKNOWN", "RECOVERY"} or state == "RECOVERY":
             self.logs.emit("recovery", "recovery_verified" if recovery["complete"] and state == "HEALTHY"
                            else "recovery_check", recovery, observations=evidence, timestamp=stamp)

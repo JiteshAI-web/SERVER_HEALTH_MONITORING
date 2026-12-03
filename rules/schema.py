@@ -6,7 +6,7 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 Severity = Literal["WARNING", "CRITICAL"]
-RULE_ID = r"^(?:CPU|DISK|RAM|GPU|PSU|NET)-\d{3}(?:-[A-Z]+)?$"
+RULE_ID = r"^(?:CPU|DISK|RAM|GPU|PSU|NET|FS)-\d{3}(?:-[A-Z]+)?$"
 
 
 class StrictModel(BaseModel):

@@ -1,0 +1,19 @@
+data_failure: {id: FS-090, required_metrics: [used_pct], intervals: 3}
+recovery: {id: FS-091, duration_seconds: 120}
+rules:
+  - id: FS-001
+    severity: WARNING
+    priority: 30
+    duration_seconds: 120
+    when: {metric: used_pct, op: ge, value: 85}
+    clear_when: {metric: used_pct, op: lt, value: 82}
+    explanation: Mounted filesystem usage remained at or above 85 percent.
+    action: Inspect directory growth, logs, backups and retention on the affected mount.
+  - id: FS-002
+    severity: CRITICAL
+    priority: 90
+    duration_seconds: 60
+    when: {metric: used_pct, op: ge, value: 95}
+    clear_when: {metric: used_pct, op: lt, value: 92}
+    explanation: Mounted filesystem usage remained at or above 95 percent.
+    action: Check remaining capacity immediately and follow the approved cleanup or expansion procedure.

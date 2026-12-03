@@ -13,10 +13,11 @@ WITH latest AS (
     SELECT DISTINCT ON (server_id, channel, coalesce(result->>'domain', domain), resource) *
     FROM public.agent_health_events
     WHERE channel IN ('cpu_metrics','agent_decisions','component_metrics','component_decisions',
-                      'network_metrics','network_decisions','storage_metrics','storage_decisions')
+                       'network_metrics','network_decisions','storage_metrics','storage_decisions',
+                      'filesystem_metrics','filesystem_decisions')
       AND event_type IN ('cpu_observation','health_decision','component_observation',
                          'component_state','component_not_exposed','network_observation',
-                         'network_state','storage_observation','storage_evaluation')
+                         'network_state','storage_observation','storage_evaluation','filesystem_observation','filesystem_state')
     ORDER BY server_id, channel, coalesce(result->>'domain', domain), resource, observed_at DESC, event_id DESC
 ), observer AS (
     SELECT DISTINCT ON (observations->>'target_server_id') *
@@ -26,7 +27,7 @@ WITH latest AS (
     ORDER BY observations->>'target_server_id', observed_at DESC, event_id DESC
 ), incidents AS (
     SELECT * FROM public.agent_health_events
-    WHERE channel IN ('incidents','component_incidents','storage_incidents','network_incidents','availability')
+    WHERE channel IN ('incidents','component_incidents','storage_incidents','network_incidents','filesystem_incidents','availability')
     AND severity IN ('WARNING','CRITICAL','UNKNOWN') AND observed_at > now() - interval '7 days'
     ORDER BY observed_at DESC LIMIT 60
 )
@@ -133,7 +134,7 @@ def build_fleet(data, stale_after, now=None):
             state = row["result"].get("state")
             if row["event_type"] == "component_not_exposed":
                 continue
-            if not fresh(row, max(stale_after, 180) if domain == "DISK" else stale_after):
+            if not fresh(row, max(stale_after, 180) if domain == "DISK" else max(stale_after, 95) if domain == "FS" else stale_after):
                 continue
             resource_states[domain, row["resource"]] = state
             if ORDER.get(state, 0) > ORDER.get(states.get(domain), 0):
@@ -146,7 +147,7 @@ def build_fleet(data, stale_after, now=None):
                                 "metrics": {}, "unavailable": {}, "reason": row["result"].get("reason"),
                                 "at": row["observed_at"]})
             elif row["channel"].endswith("_metrics"):
-                current = fresh(row, max(stale_after, 180) if domain == "DISK" else stale_after)
+                current = fresh(row, max(stale_after, 180) if domain == "DISK" else max(stale_after, 95) if domain == "FS" else stale_after)
                 state = resource_states.get((domain, row["resource"]), "UNKNOWN") if current else "STALE"
                 obs = row["observations"]
                 detail = {"domain": domain, "resource": row["resource"], "state": state, "at": row["observed_at"],

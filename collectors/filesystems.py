@@ -6,6 +6,8 @@ from time import monotonic
 
 import psutil
 
+SAMPLE_INTERVAL = 30
+
 
 def unescape(field):
     return re.sub(r"\\([0-7]{3})", lambda match: chr(int(match[1], 8)), field)
@@ -42,7 +44,7 @@ def backing_media(device, visited=None):
 
 
 class FilesystemCollector:
-    def __init__(self, interval=30, mountinfo=Path("/proc/self/mountinfo"), devices=Path("/sys/dev/block")):
+    def __init__(self, interval=SAMPLE_INTERVAL, mountinfo=Path("/proc/self/mountinfo"), devices=Path("/sys/dev/block")):
         self.interval = interval
         self.mountinfo = mountinfo
         self.devices = devices
