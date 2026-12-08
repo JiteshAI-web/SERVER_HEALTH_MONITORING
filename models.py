@@ -49,6 +49,14 @@ class Settings(BaseModel):
     psu_hwmon_names: str = ""
     psu_required: bool = False
     network_enabled: bool = False
+    app_db_enabled: bool = False
+    app_db_host: str = "192.168.1.199"
+    app_db_port: int = Field(5432, ge=1, le=65535)
+    app_db_name: str = ""
+    app_db_user: str = "bariflo"
+    app_db_password: SecretStr = SecretStr("")
+    app_db_sslmode: Literal["disable", "prefer", "require", "verify-ca", "verify-full"] = "prefer"
+    app_db_sslrootcert: str = ""
     db_enabled: bool | None = None
     db_host: str = ""
     db_port: int = Field(5432, ge=1, le=65535)
@@ -64,6 +72,10 @@ class Settings(BaseModel):
 
     @model_validator(mode="after")
     def database_settings(self):
+        if self.app_db_enabled and not all(value.strip() for value in (
+            self.app_db_host, self.app_db_name, self.app_db_user, self.app_db_password.get_secret_value()
+        )):
+            raise ValueError("Application database monitoring requires APP_DB_HOST, APP_DB_NAME, APP_DB_USER and APP_DB_PASSWORD")
         configured = all(value.strip() for value in (self.db_host, self.db_name, self.db_user))
         if self.db_enabled is None:
             self.db_enabled = configured and bool(self.db_password.get_secret_value())
@@ -87,7 +99,10 @@ def load_settings(path: Path, env_file: Path, telegram_off: bool, database_off: 
         data = {}
     if not isinstance(data, dict):
         raise ValueError("Settings YAML must contain a mapping")
-    env = {**dotenv_values(env_file), **os.environ}
+    env = dotenv_values(env_file)
+    if "APP_DB_PASSWORD" in env:
+        env["APP_DB_PASSWORD"] = dotenv_values(env_file, interpolate=False)["APP_DB_PASSWORD"]
+    env.update(os.environ)
     for key in Settings.model_fields:
         if env.get(key.upper()) is not None:
             data[key] = env[key.upper()]

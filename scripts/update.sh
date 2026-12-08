@@ -44,7 +44,7 @@ done
 python3 -m venv "$release/.venv"
 "$release/.venv/bin/python" -m pip install --disable-pip-version-check -r "$release/requirements.txt"
 conf=/etc/cpu-health-agent
-for name in network.yaml network_rules.yaml filesystem_rules.yaml; do
+for name in network.yaml network_rules.yaml filesystem_rules.yaml app_db_rules.yaml; do
     if [[ ! -e "$conf/$name" ]]; then
         install -m 0640 -o root -g cpu-health-agent "$source_dir/config/$name" "$conf/$name"
     fi
@@ -55,7 +55,8 @@ fi
 "$release/.venv/bin/python" -B "$release/main.py" --check-config \
     --settings "$conf/settings.yaml" --rules "$conf/rules.yaml" --env-file "$conf/agent.env" \
     --component-rules "$conf/component_rules.yaml" --filesystem-rules "$conf/filesystem_rules.yaml" \
-    --network-config "$conf/network.yaml" --network-rules "$conf/network_rules.yaml"
+    --network-config "$conf/network.yaml" --network-rules "$conf/network_rules.yaml" \
+    --app-db-rules "$conf/app_db_rules.yaml"
 if [[ -e "$conf/availability.yaml" ]]; then
     "$release/.venv/bin/python" -B "$release/availability.py" --check-config \
         --settings "$conf/settings.yaml" --targets "$conf/availability.yaml" --env-file "$conf/agent.env"

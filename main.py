@@ -3,6 +3,7 @@ import argparse
 import signal
 import sys
 
+from agents import database_health
 import components
 import network
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -41,6 +42,7 @@ def main():
     parser.add_argument("--network", action="store_true", help="Monitor LAN, routes and configured network endpoints")
     parser.add_argument("--network-config", type=Path, default=ROOT / "config/network.yaml")
     parser.add_argument("--network-rules", type=Path, default=ROOT / "config/network_rules.yaml")
+    parser.add_argument("--app-db-rules", type=Path, default=ROOT / "config/app_db_rules.yaml")
     parser.add_argument("--no-database", action="store_true")
     parser.add_argument("--replay-database", type=Path, metavar="LOG_DIRECTORY",
                         help="Replay existing real JSONL events into PostgreSQL; duplicate UUIDs are ignored")
@@ -91,6 +93,8 @@ def main():
         network_enabled = not simulate and (args.network or settings.network_enabled)
         net_config, net_knowledge = (network.load_config(args.network_config, args.network_rules)
                                      if network_enabled else (None, None))
+        app_db_rules = (database_health.load_knowledge(args.app_db_rules)
+                        if not simulate and settings.app_db_enabled else None)
         disk_config = disk_knowledge = None
         if args.storage:
             import storage
@@ -99,6 +103,8 @@ def main():
             disk_knowledge = load_rules(args.storage_rules)
             storage.validate_rules(disk_knowledge)
         if args.check_config:
+            if app_db_rules:
+                print("Application PostgreSQL monitoring configuration valid")
             if net_config is not None:
                 print(f"Network configuration valid for {len(net_config.targets)} local and "
                       f"{len(net_config.internet_targets)} Internet endpoint(s)")
@@ -145,6 +151,12 @@ def main():
                 resources.callback(net_logs.close)
                 starters.append((network.run, (net_config, net_knowledge, net_settings, net_logs,
                                                 stop), {}))
+            if app_db_rules:
+                db_dir = directory / "database"
+                db_dir.mkdir(parents=True, exist_ok=True)
+                db_logs = EventLogs(db_dir, settings, channels=database_health.CHANNELS, database=logs.database)
+                resources.callback(db_logs.close)
+                starters.append((database_health.run, (app_db_rules, settings, db_logs, stop), {}))
             worker = resources.enter_context(ThreadPoolExecutor(max_workers=max(1, len(starters))))
             resources.callback(stop.set)
             tasks = [worker.submit(function, *arguments, **options) for function, arguments, options in starters]

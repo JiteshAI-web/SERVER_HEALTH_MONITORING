@@ -14,10 +14,11 @@ WITH latest AS (
     FROM public.agent_health_events
     WHERE channel IN ('cpu_metrics','agent_decisions','component_metrics','component_decisions',
                        'network_metrics','network_decisions','storage_metrics','storage_decisions',
-                      'filesystem_metrics','filesystem_decisions')
+                      'filesystem_metrics','filesystem_decisions','app_db_metrics','app_db_decisions')
       AND event_type IN ('cpu_observation','health_decision','component_observation',
                          'component_state','component_not_exposed','network_observation',
-                         'network_state','storage_observation','storage_evaluation','filesystem_observation','filesystem_state')
+                         'network_state','storage_observation','storage_evaluation','filesystem_observation','filesystem_state',
+                         'app_db_observation','app_db_state')
     ORDER BY server_id, channel, coalesce(result->>'domain', domain), resource, observed_at DESC, event_id DESC
 ), observer AS (
     SELECT DISTINCT ON (observations->>'target_server_id') *
@@ -27,7 +28,7 @@ WITH latest AS (
     ORDER BY observations->>'target_server_id', observed_at DESC, event_id DESC
 ), incidents AS (
     SELECT * FROM public.agent_health_events
-    WHERE channel IN ('incidents','component_incidents','storage_incidents','network_incidents','filesystem_incidents','availability')
+    WHERE channel IN ('incidents','component_incidents','storage_incidents','network_incidents','filesystem_incidents','app_db_incidents','availability')
     AND severity IN ('WARNING','CRITICAL','UNKNOWN') AND observed_at > now() - interval '7 days'
     ORDER BY observed_at DESC LIMIT 60
 )

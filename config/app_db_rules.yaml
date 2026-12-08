@@ -1,0 +1,28 @@
+data_failure: {id: DB-090, required_metrics: [query_ok], intervals: 3}
+recovery: {id: DB-091, duration_seconds: 60}
+rules:
+  - id: DB-001
+    severity: WARNING
+    priority: 30
+    when: {metric: query_ok, op: eq, value: 0}
+    clear_when: {metric: query_ok, op: eq, value: 1}
+    explanation: The application PostgreSQL connection or read-only query failed.
+    action: Check database availability, routing, login and TLS settings.
+  - id: DB-002
+    severity: CRITICAL
+    priority: 90
+    duration_seconds: 30
+    when: {metric: query_ok, op: eq, value: 0}
+    clear_when: {metric: query_ok, op: eq, value: 1}
+    explanation: The application database health check has failed continuously.
+    action: Check the database service, connection limits and access from this VM.
+  - id: DB-003
+    severity: WARNING
+    priority: 20
+    duration_seconds: 60
+    when:
+      all: [{metric: query_ok, op: eq, value: 1}, {metric: query_round_trip_ms, op: ge, value: 1000}]
+    clear_when:
+      all: [{metric: query_ok, op: eq, value: 1}, {metric: query_round_trip_ms, op: lt, value: 700}]
+    explanation: The database connection and query round trip remained slow.
+    action: Check latency from the VM and review database load and connection setup.
