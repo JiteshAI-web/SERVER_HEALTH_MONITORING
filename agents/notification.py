@@ -4,7 +4,7 @@ import queue
 from threading import Event, Thread
 from time import monotonic
 
-from utils.report_image import render_report_image, send_incident_image
+from utils.report_image import render_report_image, render_report_pdf, send_incident_pdf
 from utils.telegram import TelegramClient
 
 
@@ -54,13 +54,16 @@ class NotificationAgent:
         self.logs.emit("notifications", "telegram_delivery", {"alert_key": key, **result},
                        severity=severity, observations=evidence)
 
-    def submit(self, key, message, severity, evidence, *, parse_mode=None, report_html=None, report_image=None):
+    def submit(self, key, message, severity, evidence, *,
+               parse_mode=None, report_html=None, report_image=None, report_pdf=None):
         if self.simulate:
             self.record(key, severity, evidence, delivery="simulated", message=message)
             return
         if not self.thread:
             if report_html and report_image:
                 report_image.write_bytes(render_report_image(report_html))
+            if report_html and report_pdf:
+                report_pdf.write_bytes(render_report_pdf(report_html))
             preview = {"message": message, "parse_mode": parse_mode} if parse_mode else {}
             self.record(key, severity, evidence, delivery="disabled", **preview)
             return
@@ -69,7 +72,7 @@ class NotificationAgent:
             self.record(key, severity, evidence, delivery="suppressed", reason="cooldown")
             return
         try:
-            self.pending.put_nowait((key, message, severity, evidence, parse_mode, report_html, report_image))
+            self.pending.put_nowait((key, message, severity, evidence, parse_mode, report_html, report_image, report_pdf))
             self.last[key] = now
             self.record(key, severity, evidence, delivery="queued")
         except queue.Full:
@@ -79,7 +82,7 @@ class NotificationAgent:
         try:
             while not self.stop.is_set():
                 try:
-                    key, message, severity, evidence, parse_mode, report_html, report_image = self.pending.get(timeout=0.25)
+                    key, message, severity, evidence, parse_mode, report_html, report_image, report_pdf = self.pending.get(timeout=0.25)
                 except queue.Empty:
                     continue
                 try:
@@ -91,24 +94,29 @@ class NotificationAgent:
                     break
                 if report_html:
                     try:
-                        image = render_report_image(report_html)
-                        if report_image:
-                            report_image.write_bytes(image)
-                        card = self.transport.send_report(image, self.stop)
+                        pdf = render_report_pdf(report_html)
+                        if report_pdf:
+                            report_pdf.write_bytes(pdf)
+                        card = self.transport.send_report(pdf, self.stop)
                     except Exception as error:
-                        card = {"delivery": "image_error", "reason": type(error).__name__}
-                        logging.getLogger(__name__).warning("Startup PNG failed: %s", type(error).__name__)
-                    self.record(key, severity, evidence, format="startup_image", **card)
+                        card = {"delivery": "pdf_error", "reason": type(error).__name__}
+                        logging.getLogger(__name__).warning("Startup PDF failed: %s", type(error).__name__)
+                    self.record(key, severity, evidence, format="startup_pdf", **card)
+                    if report_image:
+                        try:
+                            report_image.write_bytes(render_report_image(report_html))
+                        except Exception as error:
+                            logging.getLogger(__name__).warning("Startup PNG export failed: %s", type(error).__name__)
                     self.stop.wait(card.get("backoff_seconds", 0))
                 elif self.settings.telegram_incident_images and result.get("delivery") == "sent":
-                    card = send_incident_image(self.transport, self.stop, self.settings, message, severity, evidence)
+                    card = send_incident_pdf(self.transport, self.stop, self.settings, message, severity, evidence)
                     if card:
-                        self.record(key, severity, evidence, format="incident_image", **card)
+                        self.record(key, severity, evidence, format="incident_pdf", **card)
         finally:
             self.transport.close()
             while True:
                 try:
-                    key, _, severity, evidence, _, _, _ = self.pending.get_nowait()
+                    key, _, severity, evidence, _, _, _, _ = self.pending.get_nowait()
                 except queue.Empty:
                     break
                 self.record(key, severity, evidence, delivery="cancelled", reason="agent shutdown")

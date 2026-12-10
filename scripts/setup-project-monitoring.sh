@@ -8,10 +8,10 @@ if [[ $# == 1 && $1 == --status ]]; then
         --property=Id,ActiveState,SubState
     sudo journalctl -u cpu-health-agent.service -n 60 --no-pager
     sudo journalctl -u cpu-health-storage.service -n 15 --no-pager
-    if sudo test -f /var/lib/cpu-health-agent/server-health.png; then
-        sudo stat --format='Report: %n (%s bytes, updated %y)' /var/lib/cpu-health-agent/server-health.png
+    if sudo test -f /var/lib/cpu-health-agent/server-health.pdf; then
+        sudo stat --format='Report: %n (%s bytes, updated %y)' /var/lib/cpu-health-agent/server-health.pdf
     else
-        echo 'Startup PNG is not present. Check the health-agent journal for rendering errors.'
+        echo 'Startup PDF is not present. Check the health-agent journal for rendering errors.'
     fi
     exit
 fi
@@ -152,4 +152,4 @@ fi
 sudo systemctl restart cpu-health-agent.service
 sudo systemctl enable cpu-health-agent.service
 systemctl status cpu-health-agent.service --no-pager
-echo 'Startup report path: /var/lib/cpu-health-agent/server-health.png'
+echo 'Startup report path: /var/lib/cpu-health-agent/server-health.pdf'

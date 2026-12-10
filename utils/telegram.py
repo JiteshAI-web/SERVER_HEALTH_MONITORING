@@ -19,9 +19,9 @@ class TelegramClient:
             payload["parse_mode"] = parse_mode
         return self._send(self.endpoint, stop, json=payload)
 
-    def send_report(self, image, stop):
+    def send_report(self, pdf, stop):
         return self._send(self.document_endpoint, stop, data={"chat_id": self.chat_id},
-                          files={"document": ("server-health.png", image, "image/png")})
+                          files={"document": ("server-health.pdf", pdf, "application/pdf")})
 
     def _send(self, endpoint, stop, **payload):
         for attempt in range(1, 4):

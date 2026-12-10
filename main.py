@@ -49,11 +49,12 @@ def main():
     parser.add_argument("--replay-database", type=Path, metavar="LOG_DIRECTORY",
                         help="Replay existing real JSONL events into PostgreSQL; duplicate UUIDs are ignored")
     parser.add_argument("--check-database", action="store_true", help="Test PostgreSQL login without writing events")
+    parser.add_argument("--report-pdf", type=Path, help="Save the startup report as a PDF")
     parser.add_argument("--report-image", type=Path, help="Save the startup report as a PNG")
     parser.add_argument("--no-telegram", action="store_true")
     args = parser.parse_args()
-    if args.report_image and args.mode == "simulation":
-        parser.error("--report-image requires real mode")
+    if (args.report_image or args.report_pdf) and args.mode == "simulation":
+        parser.error("--report-image and --report-pdf require real mode")
     if args.storage_sudo and not args.storage:
         parser.error("--storage-sudo requires --storage")
     if (args.storage or args.components or args.network) and args.mode == "simulation":
@@ -184,7 +185,8 @@ def main():
                 Orchestrator(settings, knowledge, logs, simulate, storage_snapshot=storage_snapshot,
                              component_snapshot=component_snapshot, network_snapshot=network_snapshot,
                              database_snapshot=database_snapshot, filesystem_rules=filesystem_rules,
-                             report_image=args.report_image, project_snapshot=project_snapshot,
+                             report_image=args.report_image, report_pdf=args.report_pdf,
+                             project_snapshot=project_snapshot,
                              storage_report=args.storage_report).run(stop, args.samples)
             finally:
                 stop.set()

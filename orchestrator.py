@@ -21,7 +21,7 @@ from agents.filesystem import FilesystemRules
 
 class Orchestrator:
     def __init__(self, settings, knowledge, logs, simulate=False, *, storage_snapshot=None, component_snapshot=None, network_snapshot=None,
-                 database_snapshot=None, filesystem_rules=None, report_image=None, project_snapshot=None,
+                 database_snapshot=None, filesystem_rules=None, report_image=None, report_pdf=None, project_snapshot=None,
                  storage_report=None):
         self.settings = settings
         self.logs = logs
@@ -34,6 +34,7 @@ class Orchestrator:
         self.network_snapshot = network_snapshot
         self.database_snapshot = database_snapshot
         self.report_image = report_image
+        self.report_pdf = report_pdf
         self.project_snapshot = project_snapshot
         self.storage_report = storage_report
         self.storage_report_deadline = None
@@ -138,10 +139,10 @@ class Orchestrator:
                 readings["filesystems"] = observation.details["filesystems"]
             message = format_health_report(self.settings, report_state, stamp, values, **readings)
             document = (format_report_card(self.settings, report_state, stamp, values, **readings)
-                        if self.settings.telegram_enabled or self.report_image else None)
+                        if self.settings.telegram_enabled or self.report_image or self.report_pdf else None)
             self.startup_reported = True
             self.notifications.submit("startup", message, None, {**evidence, **readings}, parse_mode="HTML",
-                                      report_html=document, report_image=self.report_image)
+                                      report_html=document, report_image=self.report_image, report_pdf=self.report_pdf)
         for result in active:
             if result.activated:
                 plan = self.maintenance.plan(result, observation)

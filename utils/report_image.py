@@ -1,9 +1,18 @@
-"""Take a screenshot of the self-contained startup report."""
+"""Render self-contained health reports in Chromium."""
+from math import ceil
 from pathlib import Path
 import shutil
 
 
 def render_report_image(document):
+    return render_report(document, pdf=False)
+
+
+def render_report_pdf(document):
+    return render_report(document, pdf=True)
+
+
+def render_report(document, *, pdf):
     from playwright.sync_api import sync_playwright
 
     executable = next((path for name in ("chromium", "chromium-browser", "google-chrome")
@@ -14,10 +23,16 @@ def render_report_image(document):
             executable = None
         browser = chromium.launch(executable_path=executable, timeout=10_000)
         try:
-            page = browser.new_page(viewport={"width": 1050, "height": 1000}, device_scale_factor=3)
+            page = browser.new_page(viewport={"width": 1050, "height": 1000}, device_scale_factor=1 if pdf else 3)
             page.route("**/*", lambda route: route.abort())
             page.set_content(document, wait_until="load", timeout=8_000)
-            return page.locator("main").screenshot(timeout=8_000, animations="disabled")
+            report = page.locator("main")
+            if pdf:
+                page.emulate_media(media="screen")
+                size = report.bounding_box(timeout=8_000)
+                return page.pdf(width=f"{ceil(size['width'])}px", height=f"{ceil(size['height']) + 2}px",
+                                print_background=True, tagged=True)
+            return report.screenshot(timeout=8_000, animations="disabled")
         finally:
             browser.close()
 
@@ -56,12 +71,12 @@ def format_incident_card(settings, message, severity, evidence):
     )
 
 
-def send_incident_image(transport, stop, settings, message, severity, evidence):
+def send_incident_pdf(transport, stop, settings, message, severity, evidence):
     try:
         document = format_incident_card(settings, message, severity, evidence)
         if document:
-            image = render_report_image(document)
-            return transport.send_report(image, stop)
+            pdf = render_report_pdf(document)
+            return transport.send_report(pdf, stop)
     except Exception as error:
-        return {"delivery": "image_error", "reason": type(error).__name__}
+        return {"delivery": "pdf_error", "reason": type(error).__name__}
     return None

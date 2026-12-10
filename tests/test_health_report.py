@@ -71,12 +71,12 @@ def test_telegram_report_uses_lossless_document_upload():
     def capture(request):
         assert request.url.path.endswith("/sendDocument")
         assert "multipart/form-data" in request.headers["content-type"]
-        assert b'server-health.png' in request.read()
+        assert b'server-health.pdf' in request.read()
         return httpx.Response(200, json={"ok": True})
 
     client = TelegramClient("123:fake", "42", transport=httpx.MockTransport(capture))
     try:
-        assert client.send_report(b"sample-image", Event())["delivery"] == "sent"
+        assert client.send_report(b"sample-pdf", Event())["delivery"] == "sent"
     finally:
         client.close()
 
@@ -120,13 +120,13 @@ def test_observer_incident_uses_target_identity_and_preserves_evidence(monkeypat
     def fail_render(_document):
         raise RuntimeError("browser unavailable")
 
-    monkeypatch.setattr(report_image, "render_report_image", fail_render)
-    assert report_image.send_incident_image(
+    monkeypatch.setattr(report_image, "render_report_pdf", fail_render)
+    assert report_image.send_incident_pdf(
         None, Event(), settings, "DRIVE FAILURE\nDevice: sda", "CRITICAL", {},
-    ) == {"delivery": "image_error", "reason": "RuntimeError"}
+    ) == {"delivery": "pdf_error", "reason": "RuntimeError"}
 
 
-def test_startup_delivers_text_and_saves_and_uploads_the_same_png(tmp_path, monkeypatch):
+def test_startup_delivers_text_and_saves_and_uploads_the_same_pdf(tmp_path, monkeypatch):
     from agents import notification
 
     sent = []
@@ -149,19 +149,19 @@ def test_startup_delivers_text_and_saves_and_uploads_the_same_png(tmp_path, monk
 
     class Logs:
         def emit(self, channel, event, result, **kwargs):
-            if result.get("format") == "startup_image":
+            if result.get("format") == "startup_pdf":
                 recorded.set()
 
     monkeypatch.setattr(notification, "TelegramClient", Transport)
-    monkeypatch.setattr(notification, "render_report_image", lambda _document: b"report png")
+    monkeypatch.setattr(notification, "render_report_pdf", lambda _document: b"report pdf")
     settings = Settings(telegram_enabled=True, telegram_bot_token="123:fake", telegram_chat_id="1")
     agent = notification.NotificationAgent(settings, Logs(), simulate=False)
-    output = tmp_path / "report.png"
+    output = tmp_path / "report.pdf"
     try:
         agent.submit("startup", "<b>Health report</b>", None, {}, parse_mode="HTML",
-                     report_html="<main>Health report</main>", report_image=output)
+                     report_html="<main>Health report</main>", report_pdf=output)
         assert recorded.wait(3)
-        assert sent == [("<b>Health report</b>", "HTML"), b"report png"]
+        assert sent == [("<b>Health report</b>", "HTML"), b"report pdf"]
         assert output.read_bytes() == sent[-1]
     finally:
         agent.close()

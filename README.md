@@ -18,9 +18,9 @@ monitoring checkout. Substitute your PostgreSQL database name and systemd unit.
 Use `-` in place of the database name to skip PostgreSQL. Omit `--storage` if
 you only need mounted filesystem capacity. Setup installs dependencies and
 Chromium, prompts for applicable credentials, and starts monitoring. Its
-configuration lives at `/etc/cpu-health-agent/agent.env`. The startup PNG is
-saved at `/var/lib/cpu-health-agent/server-health.png`. When Telegram is enabled,
-the agent sends a formatted text summary followed by the original PNG file.
+configuration lives at `/etc/cpu-health-agent/agent.env`. The startup PDF is
+saved at `/var/lib/cpu-health-agent/server-health.pdf`. When Telegram is enabled,
+the agent sends a formatted text summary followed by the PDF file.
 
 The project card checks the named systemd service. The database card verifies
 a read-only PostgreSQL query. These checks cover service and database
@@ -43,7 +43,7 @@ TELEGRAM_INCIDENT_IMAGES=true
 Restart `cpu-health-agent` and, if enabled, `cpu-health-storage` to load the
 updated names. The startup report and incident image use these values. When
 delivery is available, the notification worker sends the incident text first
-and follows with a full-resolution PNG. An Internet outage detected by the
+and follows with a PDF. An Internet outage detected by the
 affected agent is queued locally until delivery is possible.
 
 For a VM outage, configure `cpu-health-availability` on a separate Ubuntu VM
