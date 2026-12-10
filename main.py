@@ -3,7 +3,7 @@ import argparse
 import signal
 import sys
 
-from agents import database_health
+from agents import database_health, project_health
 import components
 import network
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -42,13 +42,18 @@ def main():
     parser.add_argument("--network", action="store_true", help="Monitor LAN, routes and configured network endpoints")
     parser.add_argument("--network-config", type=Path, default=ROOT / "config/network.yaml")
     parser.add_argument("--network-rules", type=Path, default=ROOT / "config/network_rules.yaml")
+    parser.add_argument("--project-rules", type=Path, default=ROOT / "config/project_rules.yaml")
+    parser.add_argument("--storage-report", type=Path, help="Read SMART snapshot from the installed storage service")
     parser.add_argument("--app-db-rules", type=Path, default=ROOT / "config/app_db_rules.yaml")
     parser.add_argument("--no-database", action="store_true")
     parser.add_argument("--replay-database", type=Path, metavar="LOG_DIRECTORY",
                         help="Replay existing real JSONL events into PostgreSQL; duplicate UUIDs are ignored")
     parser.add_argument("--check-database", action="store_true", help="Test PostgreSQL login without writing events")
+    parser.add_argument("--report-image", type=Path, help="Save the startup report as a PNG")
     parser.add_argument("--no-telegram", action="store_true")
     args = parser.parse_args()
+    if args.report_image and args.mode == "simulation":
+        parser.error("--report-image requires real mode")
     if args.storage_sudo and not args.storage:
         parser.error("--storage-sudo requires --storage")
     if (args.storage or args.components or args.network) and args.mode == "simulation":
@@ -95,6 +100,8 @@ def main():
                                      if network_enabled else (None, None))
         app_db_rules = (database_health.load_knowledge(args.app_db_rules)
                         if not simulate and settings.app_db_enabled else None)
+        project_rules = (project_health.load_knowledge(args.project_rules)
+                         if not simulate and settings.project_service else None)
         disk_config = disk_knowledge = None
         if args.storage:
             import storage
@@ -103,6 +110,8 @@ def main():
             disk_knowledge = load_rules(args.storage_rules)
             storage.validate_rules(disk_knowledge)
         if args.check_config:
+            if project_rules:
+                print("Project service monitoring configuration valid")
             if app_db_rules:
                 print("Application PostgreSQL monitoring configuration valid")
             if net_config is not None:
@@ -121,6 +130,9 @@ def main():
         identify(settings, directory)
         storage_snapshot = Future() if disk_config else None
         component_snapshot = Future() if component_enabled else None
+        network_snapshot = Future() if network_enabled else None
+        database_snapshot = Future() if app_db_rules else None
+        project_snapshot = Future() if project_rules else None
         with ExitStack() as resources:
             logs = EventLogs(directory, settings, channels=(*CHANNELS, *FS_CHANNELS) if filesystem_rules else CHANNELS)
             resources.callback(logs.close)
@@ -150,13 +162,19 @@ def main():
                 net_logs = EventLogs(net_dir, net_settings, channels=network.CHANNELS, database=logs.database)
                 resources.callback(net_logs.close)
                 starters.append((network.run, (net_config, net_knowledge, net_settings, net_logs,
-                                                stop), {}))
+                                                stop), {"startup_snapshot": network_snapshot}))
             if app_db_rules:
                 db_dir = directory / "database"
                 db_dir.mkdir(parents=True, exist_ok=True)
                 db_logs = EventLogs(db_dir, settings, channels=database_health.CHANNELS, database=logs.database)
                 resources.callback(db_logs.close)
-                starters.append((database_health.run, (app_db_rules, settings, db_logs, stop), {}))
+                starters.append((database_health.run, (app_db_rules, settings, db_logs, stop, database_snapshot), {}))
+            if project_rules:
+                project_dir = directory / "project"
+                project_dir.mkdir(parents=True, exist_ok=True)
+                project_logs = EventLogs(project_dir, settings, channels=project_health.CHANNELS, database=logs.database)
+                resources.callback(project_logs.close)
+                starters.append((project_health.run, (project_rules, settings, project_logs, stop, project_snapshot), {}))
             worker = resources.enter_context(ThreadPoolExecutor(max_workers=max(1, len(starters))))
             resources.callback(stop.set)
             tasks = [worker.submit(function, *arguments, **options) for function, arguments, options in starters]
@@ -164,7 +182,10 @@ def main():
                 task.add_done_callback(lambda _: stop.set())
             try:
                 Orchestrator(settings, knowledge, logs, simulate, storage_snapshot=storage_snapshot,
-                             component_snapshot=component_snapshot, filesystem_rules=filesystem_rules).run(stop, args.samples)
+                             component_snapshot=component_snapshot, network_snapshot=network_snapshot,
+                             database_snapshot=database_snapshot, filesystem_rules=filesystem_rules,
+                             report_image=args.report_image, project_snapshot=project_snapshot,
+                             storage_report=args.storage_report).run(stop, args.samples)
             finally:
                 stop.set()
                 for task in tasks:

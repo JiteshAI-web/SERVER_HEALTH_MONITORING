@@ -162,7 +162,7 @@ def replay_directory(settings, directory):
     if settings.db_auto_create and not run_psql(settings, binary, SCHEMA):
         raise RuntimeError("Could not initialize PostgreSQL schema")
     candidates = []
-    for root in (directory, *(directory / name for name in ("components", "storage", "network", "availability", "database"))):
+    for root in (directory, *(directory / name for name in ("components", "storage", "network", "availability", "database", "project"))):
         candidates.extend(root.glob("*.jsonl*"))
         candidates.extend(root.glob("errors.log*"))
     total = skipped = 0

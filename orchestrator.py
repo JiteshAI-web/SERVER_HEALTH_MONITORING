@@ -1,4 +1,5 @@
 """Coordinate a passive CPU monitoring cycle and isolate collection failures."""
+import json
 import sys
 import time
 import traceback
@@ -9,6 +10,7 @@ from agents.analysis import AnalysisAgent
 from agents.decision import DecisionAgent
 from agents.maintenance import MaintenanceAgent
 from agents.notification import NotificationAgent, format_alert
+from agents.health_report import format_health_report, format_report_card
 from agents.perception import PerceptionAgent
 from agents.reasoning import ReasoningAgent
 from agents.verification import VerificationAgent
@@ -18,7 +20,9 @@ from agents.filesystem import FilesystemRules
 
 
 class Orchestrator:
-    def __init__(self, settings, knowledge, logs, simulate=False, *, storage_snapshot=None, component_snapshot=None, filesystem_rules=None):
+    def __init__(self, settings, knowledge, logs, simulate=False, *, storage_snapshot=None, component_snapshot=None, network_snapshot=None,
+                 database_snapshot=None, filesystem_rules=None, report_image=None, project_snapshot=None,
+                 storage_report=None):
         self.settings = settings
         self.logs = logs
         self.simulate = simulate
@@ -27,6 +31,12 @@ class Orchestrator:
         self.startup_reported = False
         self.storage_snapshot = storage_snapshot
         self.component_snapshot = component_snapshot
+        self.network_snapshot = network_snapshot
+        self.database_snapshot = database_snapshot
+        self.report_image = report_image
+        self.project_snapshot = project_snapshot
+        self.storage_report = storage_report
+        self.storage_report_deadline = None
         self.analysis = AnalysisAgent(settings)
         self.reasoning = ReasoningAgent(knowledge, settings)
         self.decision = DecisionAgent(VerificationAgent(knowledge.recovery))
@@ -34,15 +44,11 @@ class Orchestrator:
         self.notifications = NotificationAgent(settings, logs, simulate)
         self.filesystem = FilesystemRules(filesystem_rules, settings, logs, self.notifications) if filesystem_rules else None
 
-    def alert(self, key, title, state, observation, values, severity=None, plan=None, *, storage=None, components=None):
-        message = format_alert(self.settings, title, state, observation.timestamp, values, plan, storage=storage, components=components)
+    def alert(self, key, title, state, observation, values, severity=None, plan=None):
+        message = format_alert(self.settings, title, state, observation.timestamp, values, plan)
         evidence = {name: values.get(name) for name in ("utilization_pct", "temperature_c", "normalized_load")}
         if plan:
             evidence.update(plan.get("supporting_observations", {}))
-        if storage is not None:
-            evidence["storage"] = storage
-        if components is not None:
-            evidence["components"] = components
         self.notifications.submit(key, message, severity, evidence)
 
     def collect(self):
@@ -102,14 +108,36 @@ class Orchestrator:
         if previous != state:
             self.logs.emit("state_transitions", "health_state_changed", decision,
                            observations=evidence, severity=severity, timestamp=stamp)
-        ready = all(snapshot is None or snapshot.done()
-                    for snapshot in (self.storage_snapshot, self.component_snapshot))
-        if data["valid"] and not self.startup_reported and ready:
-            drives = self.storage_snapshot.result() if self.storage_snapshot is not None else None
-            components = self.component_snapshot.result() if self.component_snapshot is not None else None
-            self.alert("startup", "CPU HEALTH AGENT STARTED", state, observation, values,
-                       storage=drives, components=components)
+        snapshots = {"storage": self.storage_snapshot, "components": self.component_snapshot,
+                     "network": self.network_snapshot, "database": self.database_snapshot,
+                     "project": self.project_snapshot}
+        ready = all(snapshot is None or snapshot.done() for snapshot in snapshots.values())
+        installed_drives = None
+        if not self.startup_reported and ready and self.storage_report and self.storage_snapshot is None:
+            try:
+                snapshot = json.loads(self.storage_report.read_text())
+                if time.time() <= snapshot["expires_at"]:
+                    installed_drives = snapshot["drives"]
+            except (OSError, ValueError, TypeError, KeyError):
+                pass
+            if installed_drives is None and self.storage_report.parent.is_dir():
+                if self.storage_report_deadline is None:
+                    self.storage_report_deadline = now + 15
+                ready = now >= self.storage_report_deadline
+        if not self.startup_reported and ready:
+            readings = {name: snapshot.result() for name, snapshot in snapshots.items()
+                        if snapshot is not None}
+            report_state = state if data["valid"] or state == "CRITICAL" else "UNKNOWN"
+            if installed_drives is not None:
+                readings["storage"] = installed_drives
+            if "filesystems" in observation.details:
+                readings["filesystems"] = observation.details["filesystems"]
+            message = format_health_report(self.settings, report_state, stamp, values, **readings)
+            document = (format_report_card(self.settings, report_state, stamp, values, **readings)
+                        if self.settings.telegram_enabled or self.report_image else None)
             self.startup_reported = True
+            self.notifications.submit("startup", message, None, {**evidence, **readings}, parse_mode="HTML",
+                                      report_html=document, report_image=self.report_image)
         for result in active:
             if result.activated:
                 plan = self.maintenance.plan(result, observation)

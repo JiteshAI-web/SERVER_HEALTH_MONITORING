@@ -20,5 +20,11 @@ fi
 "$release/.venv/bin/python" "$release/storage.py" --check-config \
     --targets "$conf/storage.yaml" --rules "$conf/storage_rules.yaml" \
     --settings "$conf/settings.yaml" --env-file "$conf/agent.env"
-"$release/.venv/bin/python" "$release/storage.py" --probe --targets "$conf/storage.yaml"
+probe_status=0
+"$release/.venv/bin/python" "$release/storage.py" --probe --targets "$conf/storage.yaml" || probe_status=$?
+if [[ $probe_status == 3 ]]; then
+    echo "Some drives do not expose SMART. The service will report their readings as unavailable." >&2
+elif [[ $probe_status != 0 ]]; then
+    exit "$probe_status"
+fi
 systemctl enable --now cpu-health-storage.service

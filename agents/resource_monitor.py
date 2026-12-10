@@ -43,7 +43,7 @@ class ResourceMonitor:
                                for metric in data["missing_metrics"]) or "Readings delayed."
             self.logs.emit(f"{self.prefix}_incidents", f"{self.prefix}_data_unavailable", data, severity="UNKNOWN",
                            observations=identity, timestamp=observation.timestamp)
-            if domain in {"RAM", "NET", "FS", "DB"} or self.ever_readable or (domain == "PSU" and self.settings.psu_required):
+            if domain in {"RAM", "NET", "FS", "DB", "APP"} or self.ever_readable or (domain == "PSU" and self.settings.psu_required):
                 self.alert("DATA UNAVAILABLE", data["rule_id"], state, observation.timestamp, identity,
                            detail, severity="UNKNOWN")
         if previous == "RECOVERY" and state == "HEALTHY":

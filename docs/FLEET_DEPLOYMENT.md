@@ -54,6 +54,8 @@ On the observer, copy the project source and install it using the same Ubuntu pr
 
 ```bash
 sudo ./scripts/install.sh --observer-only
+sudo env PLAYWRIGHT_BROWSERS_PATH=/opt/cpu-health-agent/browsers \
+  /opt/cpu-health-agent/current/.venv/bin/python -m playwright install --with-deps chromium
 sudo install -m 0640 -o root -g cpu-health-agent \
   config/availability.example.yaml /etc/cpu-health-agent/availability.yaml
 sudoedit /etc/cpu-health-agent/availability.yaml
@@ -82,7 +84,7 @@ systemctl status cpu-health-availability
 journalctl -u cpu-health-availability -n 30
 ```
 
-Logs are in `/var/lib/cpu-health-availability/`. The default is one round every 10 seconds, a critical alert after three consecutive failures, and recovery after two consecutive successes. An ongoing outage produces one event per observer run. Repeated alerts of the same kind for a VM use the configured Telegram cooldown. Socket permission or local resource errors are logged as observer probe errors. The observer also needs independent availability for alerts to continue. Make sure outbound HTTPS to Telegram works from the observer and from each CPU agent expected to send alerts.
+Logs are in `/var/lib/cpu-health-availability/`. The example configuration uses one round every five seconds, a critical alert after three consecutive failures, and recovery after two consecutive successes. An ongoing outage produces one event per observer run. Repeated alerts of the same kind for a VM use the configured Telegram cooldown. Socket permission or local resource errors are logged as observer probe errors. The observer also needs independent availability for alerts to continue. Make sure outbound HTTPS to Telegram works from the observer and from each CPU agent expected to send alerts.
 
 Use `sudo ./scripts/update.sh` to update deployed code. It validates saved configuration and restarts the units already running. Use `sudo systemctl stop cpu-health-availability` to stop the observer.
 

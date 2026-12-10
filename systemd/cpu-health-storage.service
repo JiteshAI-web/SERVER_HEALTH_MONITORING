@@ -8,10 +8,12 @@ ConditionPathExists=/etc/cpu-health-agent/storage.yaml
 Type=exec
 # Root is required on many Linux hosts for device passthrough to smartctl.
 User=root
+Group=cpu-health-agent
+Environment=PLAYWRIGHT_BROWSERS_PATH=/opt/cpu-health-agent/browsers
 WorkingDirectory=/opt/cpu-health-agent/current
 StateDirectory=cpu-health-storage
 StateDirectoryMode=0750
-ExecStart=/opt/cpu-health-agent/current/.venv/bin/python -B /opt/cpu-health-agent/current/storage.py --env-file /etc/cpu-health-agent/agent.env --settings /etc/cpu-health-agent/settings.yaml --targets /etc/cpu-health-agent/storage.yaml --rules /etc/cpu-health-agent/storage_rules.yaml --logs-dir /var/lib/cpu-health-storage --identity-dir /var/lib/cpu-health-agent
+ExecStart=/opt/cpu-health-agent/current/.venv/bin/python -B /opt/cpu-health-agent/current/storage.py --env-file /etc/cpu-health-agent/agent.env --settings /etc/cpu-health-agent/settings.yaml --targets /etc/cpu-health-agent/storage.yaml --rules /etc/cpu-health-agent/storage_rules.yaml --logs-dir /var/lib/cpu-health-storage --report-path /var/lib/cpu-health-storage/report.json --identity-dir /var/lib/cpu-health-agent
 Restart=on-failure
 RestartSec=10s
 TimeoutStopSec=60s

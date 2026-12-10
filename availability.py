@@ -26,6 +26,7 @@ class Target(BaseModel):
     name: str = Field(min_length=1, max_length=80, pattern=r"^[A-Za-z0-9][A-Za-z0-9_. -]*$")
     address: ipaddress.IPv4Address | ipaddress.IPv6Address
     port: int = Field(22, ge=1, le=65535)
+    project_name: str = Field("", max_length=120)
     target_server_id: str | None = Field(None, min_length=1, max_length=128)
 
 
@@ -115,13 +116,17 @@ def run(config, settings, logs, stop, samples=None):
                         title = "VM ENDPOINT UNREACHABLE — CRITICAL" if down else "VM CONNECTIVITY RECOVERED"
                         logs.emit("availability", event, {"state": state.state}, observations=evidence,
                                   severity=severity, timestamp=stamp)
+                        project_line = f"Project: {target.project_name}\n" if target.project_name else ""
+                        cause_line = ("Cause: Unconfirmed. Check the host power, hypervisor and network path.\n"
+                                      if down else "")
                         message = (
                             f"{title}\n\nVM: {target.name}\nEndpoint: {target.address} (TCP {target.port})\n"
-                            f"Observer: {settings.server_name} ({settings.server_group})\n"
-                            f"Probe: {reason}\nConsecutive results: {abs(state.streak)}\n"
+                            f"{project_line}Observer: {settings.server_name} ({settings.server_group})\n"
+                            f"Probe: {reason}\nConsecutive results: {abs(state.streak)}\n{cause_line}"
                             f"Timestamp: {stamp.isoformat()}"
                         )
-                        notifier.submit(f"{event}:{target.name}", message, severity, evidence)
+                        notifier.submit(f"{event}:{target.name}", message, severity,
+                                        {**evidence, "target_server_name": target.name})
                 logs.prune()
                 count += 1
                 if samples is None or count < samples:

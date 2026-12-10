@@ -45,7 +45,7 @@ def unsigned(value):
 
 def access_reason(message):
     if "permission denied" in message.casefold() or "operation not permitted" in message.casefold():
-        return "Permission denied. Use the installed storage service or the authorized local SMART option."
+        return "SMART access denied. Use the installed storage service or run sudo -v, then add --storage-sudo."
     return message
 
 

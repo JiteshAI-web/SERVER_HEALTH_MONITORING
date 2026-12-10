@@ -1,7 +1,7 @@
 [Unit]
 Description=Rule-based CPU health monitoring
 Wants=network-online.target
-After=network-online.target
+After=network-online.target cpu-health-storage.service
 
 [Service]
 Type=exec
@@ -10,7 +10,8 @@ Group=cpu-health-agent
 WorkingDirectory=/opt/cpu-health-agent/current
 StateDirectory=cpu-health-agent
 StateDirectoryMode=0750
-ExecStart=/opt/cpu-health-agent/current/.venv/bin/python -B /opt/cpu-health-agent/current/main.py --env-file /etc/cpu-health-agent/agent.env --settings /etc/cpu-health-agent/settings.yaml --rules /etc/cpu-health-agent/rules.yaml --component-rules /etc/cpu-health-agent/component_rules.yaml --network-config /etc/cpu-health-agent/network.yaml --network-rules /etc/cpu-health-agent/network_rules.yaml --filesystem-rules /etc/cpu-health-agent/filesystem_rules.yaml --app-db-rules /etc/cpu-health-agent/app_db_rules.yaml --logs-dir /var/lib/cpu-health-agent
+Environment=PLAYWRIGHT_BROWSERS_PATH=/opt/cpu-health-agent/browsers
+ExecStart=/opt/cpu-health-agent/current/.venv/bin/python -B /opt/cpu-health-agent/current/main.py --env-file /etc/cpu-health-agent/agent.env --settings /etc/cpu-health-agent/settings.yaml --rules /etc/cpu-health-agent/rules.yaml --component-rules /etc/cpu-health-agent/component_rules.yaml --network-config /etc/cpu-health-agent/network.yaml --network-rules /etc/cpu-health-agent/network_rules.yaml --filesystem-rules /etc/cpu-health-agent/filesystem_rules.yaml --app-db-rules /etc/cpu-health-agent/app_db_rules.yaml --project-rules /etc/cpu-health-agent/project_rules.yaml --storage-report /var/lib/cpu-health-storage/report.json --report-image /var/lib/cpu-health-agent/server-health.png --logs-dir /var/lib/cpu-health-agent
 Restart=on-failure
 RestartSec=10s
 TimeoutStopSec=30s

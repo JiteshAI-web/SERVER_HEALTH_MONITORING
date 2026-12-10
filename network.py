@@ -129,8 +129,10 @@ def display(metrics, details):
         gateways = ", ".join(f"{row['gateway']} via {row['interface']}" for row in routes or [])
         route = gateways or ("none" if routes is not None else "unavailable")
         resolver = ", ".join(details["dns_servers"]) or "unavailable"
-        firewall = {True: "input hook present", False: "no input hook"}.get(metrics.get("firewall_input_hook"),
-                                                                          "unavailable or disabled check")
+        firewall = {True: "input hook present", False: "no input hook"}.get(
+            metrics.get("firewall_input_hook"),
+            "reading unavailable" if details.get("firewall_enabled") else "check disabled",
+        )
         return f"Gateway: {route} | DNS: {resolver} | Firewall: {firewall}"
     addresses = details["addresses"]
     address = ", ".join(item["address"] for item in addresses or []) or (
@@ -141,7 +143,7 @@ def display(metrics, details):
     return f"Link: {link} | IP: {address}{dhcp}"
 
 
-def run(config, knowledge, settings, logs, stop, samples=None):
+def run(config, knowledge, settings, logs, stop, samples=None, *, startup_snapshot=None):
     notifier = NotificationAgent(settings, logs, simulate=False)
     internet_delivery = InternetOutbox(settings, logs) if config.internet_targets else None
     collector = signals.InterfaceCollector()
@@ -187,7 +189,8 @@ def run(config, knowledge, settings, logs, stop, samples=None):
                 host = {"telemetry": 1 if routes is not None else None,
                         "default_route_present": int(bool(routes)) if routes is not None else None,
                         "firewall_input_hook": signals.firewall_input_hook() if config.check_local_firewall else None}
-                rows = [(local, host, {"routes": routes, "dns_servers": signals.read_resolver()})]
+                rows = [(local, host, {"routes": routes, "dns_servers": signals.read_resolver(),
+                                           "firewall_enabled": config.check_local_firewall})]
                 for name, check in links.items():
                     wants_dhcp = name in config.dhcp_interfaces
                     metrics, details = collector.read(name, monotonic(), settings.stale_interval_factor *
@@ -221,7 +224,9 @@ def run(config, knowledge, settings, logs, stop, samples=None):
                     print(f"{stamp.isoformat()} NETWORK {check.resource.name} {state} | {summary}", flush=True)
                     summaries.append({"domain": "NET", "name": check.resource.name, "state": state,
                                       "summary": summary})
-                if count == 0:
+                if count == 0 and startup_snapshot is not None:
+                    startup_snapshot.set_result(summaries)
+                elif count == 0:
                     stamp = datetime.now(timezone.utc)
                     notifier.submit("network:startup", format_network_report(settings, summaries, stamp),
                                     None, {"domain": "NET", "network": summaries})

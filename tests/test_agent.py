@@ -271,7 +271,7 @@ def test_simulation_end_to_end(tmp_path):
     assert len(startup) == 1
     assert "CPU Utilization: 23.0%" in startup[0]
     assert "CPU Temperature: 48.0°C" in startup[0]
-    assert "State: HEALTHY" in startup[0]
+    assert "<b>CPU</b> · 🟢 <b>HEALTHY</b>" in startup[0]
     keys = {alert["result"]["alert_key"] for alert in alerts}
     assert {"startup", "data_failure", "recovery", "activate:CPU-001", "activate:CPU-003",
             "activate:CPU-004", "activate:CPU-010"} <= keys

@@ -2,6 +2,58 @@
 
 This lightweight Ubuntu agent samples CPU and kernel metrics, detects sustained abnormal behavior, and records evidence and preventive maintenance recommendations. Its purpose is to catch overload, thermal risk, contention, throttling and exposed hardware errors before they degrade service. Operators retain control of all maintenance actions.
 
+
+## Install project and VM monitoring on Ubuntu
+
+Use Ubuntu with Python 3.12 or newer, systemd and an existing project service.
+From the running project's folder, invoke the installer by its path in the
+monitoring checkout. Substitute your PostgreSQL database name and systemd unit.
+
+```bash
+/path/to/cpu-health-agent/scripts/setup-project-monitoring.sh \
+  Accounting YOUR_DATABASE_NAME --service accounting-bot.service --storage
+/path/to/cpu-health-agent/scripts/setup-project-monitoring.sh --status
+```
+
+Use `-` in place of the database name to skip PostgreSQL. Omit `--storage` if
+you only need mounted filesystem capacity. Setup installs dependencies and
+Chromium, prompts for applicable credentials, and starts monitoring. Its
+configuration lives at `/etc/cpu-health-agent/agent.env`. The startup PNG is
+saved at `/var/lib/cpu-health-agent/server-health.png` and sent to the
+configured Telegram chat if enabled.
+
+The project card checks the named systemd service. The database card verifies
+a read-only PostgreSQL query. These checks cover service and database
+availability. Project workflows need their own application-level checks.
+Virtual disks without SMART passthrough still report filesystem capacity.
+
+
+
+### Name each deployment and configure outage alerts
+
+Edit `/etc/cpu-health-agent/agent.env` for an installed VM. For a local run,
+edit `.env` in the monitoring checkout.
+
+```dotenv
+SERVER_NAME=accounting-vm-01
+PROJECT_NAME=Telegram Accounting Bot
+TELEGRAM_INCIDENT_IMAGES=true
+```
+
+Restart `cpu-health-agent` and, if enabled, `cpu-health-storage` to load the
+updated names. The startup report and incident image use these values. When
+delivery is available, the notification worker sends the incident text first
+and follows with a full-resolution PNG. An Internet outage detected by the
+affected agent is queued locally until delivery is possible.
+
+For a VM outage, configure `cpu-health-availability` on a separate Ubuntu VM
+with independent power and a working Telegram route. Follow the observer setup
+in [Fleet deployment](docs/FLEET_DEPLOYMENT.md), set the target's name and
+`project_name`, and use a service port that is expected to respond. The
+example target configuration uses a five-second probe interval and three
+failures before sending an alert. A failed probe identifies the unavailable
+endpoint. Confirm power or UPS faults from the hypervisor, BMC, or UPS telemetry.
+
 ## Quick start
 
 Use Python 3.12 or newer. On an Ubuntu server where you have approval to install packages:

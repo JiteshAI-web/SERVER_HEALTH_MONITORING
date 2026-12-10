@@ -8,14 +8,25 @@ import httpx
 class TelegramClient:
     def __init__(self, token, chat_id, transport=None):
         self.endpoint = f"https://api.telegram.org/bot{token}/sendMessage"
+        self.document_endpoint = self.endpoint.removesuffix("sendMessage") + "sendDocument"
         self.chat_id = chat_id
         self.client = httpx.Client(timeout=5, transport=transport)
         # HTTPX INFO logs include the request URL, which contains the token.
 
-    def send(self, message, stop):
+    def send(self, message, stop, *, parse_mode=None):
+        payload = {"chat_id": self.chat_id, "text": message}
+        if parse_mode:
+            payload["parse_mode"] = parse_mode
+        return self._send(self.endpoint, stop, json=payload)
+
+    def send_report(self, image, stop):
+        return self._send(self.document_endpoint, stop, data={"chat_id": self.chat_id},
+                          files={"document": ("server-health.png", image, "image/png")})
+
+    def _send(self, endpoint, stop, **payload):
         for attempt in range(1, 4):
             try:
-                response = self.client.post(self.endpoint, json={"chat_id": self.chat_id, "text": message})
+                response = self.client.post(endpoint, **payload)
                 status = response.status_code
                 try:
                     parsed = response.json()

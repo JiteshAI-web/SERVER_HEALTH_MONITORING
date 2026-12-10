@@ -226,9 +226,9 @@ def test_combined_startup_uses_first_cpu_and_storage_readings(tmp_path):
         assert len(notices) == 1
         message = notices[0]["result"]["message"]
         assert "CPU Utilization: 2.9%" in message
-        assert "STORAGE STATUS" in message
-        assert "🟢 sda (SSD) — HEALTHY\nSMART: PASS  |  Temperature: 36°C" in message
-        assert "⚪ sdb (SSD) — UNKNOWN" in message and "Permission denied" in message
+        assert "<b>SSD / HDD</b>" in message
+        assert "🟢 <b>HEALTHY</b> · sda (SSD)\nSMART: PASS · Temp: 36°C" in message
+        assert "⚪ <b>UNKNOWN</b> · sdb (SSD)" in message and "Permission denied" in message
     finally:
         logs.close()
 

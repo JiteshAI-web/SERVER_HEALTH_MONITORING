@@ -5,6 +5,7 @@ from threading import Event, Thread
 from time import time_ns
 from uuid import uuid4
 
+from utils.report_image import send_incident_image
 from utils.telegram import TelegramClient
 
 
@@ -12,6 +13,7 @@ class InternetOutbox:
     def __init__(self, settings, logs, *, retry_seconds=15):
         self.directory = logs.directory / "internet-outbox"
         self.logs = logs
+        self.settings = settings
         self.retry_seconds = retry_seconds
         self.stop = Event()
         self.ready = Event()
@@ -76,6 +78,11 @@ class InternetOutbox:
                 if result.get("delivery") == "sent":
                     self.record(row, **result)
                     entry.unlink(missing_ok=True)
+                    if self.settings.telegram_incident_images and not self.stop.is_set():
+                        card = send_incident_image(self.transport, self.stop, self.settings,
+                                                   row["message"], row["severity"], row["evidence"])
+                        if card:
+                            self.record(row, format="incident_image", **card)
                 elif not self.stop.is_set():
                     self.record(row, **{**result, "delivery": "deferred"})
                     self.stop.wait(max(self.retry_seconds, result.get("backoff_seconds", 0)))

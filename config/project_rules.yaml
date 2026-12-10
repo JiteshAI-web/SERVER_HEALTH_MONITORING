@@ -1,0 +1,18 @@
+data_failure: {id: APP-090, required_metrics: [service_active], intervals: 3}
+recovery: {id: APP-091, duration_seconds: 30}
+rules:
+  - id: APP-001
+    severity: WARNING
+    priority: 20
+    when: {metric: service_active, op: eq, value: 0}
+    clear_when: {metric: service_active, op: eq, value: 1}
+    explanation: The configured project service is inactive.
+    action: Inspect the service state and its journal.
+  - id: APP-002
+    severity: CRITICAL
+    priority: 90
+    duration_seconds: 30
+    when: {metric: service_active, op: eq, value: 0}
+    clear_when: {metric: service_active, op: eq, value: 1}
+    explanation: The project service remained inactive for 30 seconds.
+    action: Inspect the project logs and follow the project's recovery procedure.

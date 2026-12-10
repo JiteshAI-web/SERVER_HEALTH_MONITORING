@@ -34,6 +34,8 @@ class Settings(BaseModel):
     server_id: str = ""
     server_name: str = ""
     server_group: str = "Development"
+    project_name: str = Field("", max_length=120)
+    telegram_incident_images: bool = True
     telegram_enabled: bool = False
     telegram_bot_token: SecretStr = SecretStr("")
     telegram_chat_id: str = ""
@@ -49,6 +51,7 @@ class Settings(BaseModel):
     psu_hwmon_names: str = ""
     psu_required: bool = False
     network_enabled: bool = False
+    project_service: str = Field("", max_length=180, pattern=r"^(?:[A-Za-z0-9_.@-]+\.service)?$")
     app_db_enabled: bool = False
     app_db_host: str = "192.168.1.199"
     app_db_port: int = Field(5432, ge=1, le=65535)

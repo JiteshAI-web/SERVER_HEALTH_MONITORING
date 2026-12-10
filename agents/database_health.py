@@ -34,7 +34,7 @@ def observe(connection, binary):
     )
 
 
-def run(knowledge, settings, logs, stop):
+def run(knowledge, settings, logs, stop, startup_snapshot=None):
     connection = settings.model_copy(update={
         f"db_{field}": getattr(settings, f"app_db_{field}")
         for field in ("host", "port", "name", "user", "password", "sslmode", "sslrootcert")
@@ -49,6 +49,11 @@ def run(knowledge, settings, logs, stop):
             observation = observe(connection, shutil.which("psql"))
             state = monitor.observe(observation, monotonic())
             metrics = observation.metrics
+            if startup_snapshot is not None and not startup_snapshot.done():
+                startup_snapshot.set_result({
+                    "state": state, **metrics,
+                    "reason": observation.unavailable.get("query_ok"),
+                })
             print(f"{observation.timestamp.isoformat()} DATABASE {state} | "
                   f"query_ok={metrics['query_ok']} round_trip_ms={metrics['query_round_trip_ms']}", flush=True)
             logs.prune()

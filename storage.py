@@ -189,7 +189,7 @@ class DriveMonitor:
         return state
 
 
-def run(config, knowledge, settings, logs, stop, samples, startup_snapshot=None, *, use_sudo=False):
+def run(config, knowledge, settings, logs, stop, samples, startup_snapshot=None, *, use_sudo=False, report_path=None):
     notifier = NotificationAgent(settings, logs, simulate=False)
     monitors = [DriveMonitor(target, knowledge, settings, logs, notifier,
                              combined_startup=startup_snapshot is not None) for target in config.targets]
@@ -207,7 +207,7 @@ def run(config, knowledge, settings, logs, stop, samples, startup_snapshot=None,
                     stamp = datetime.now(timezone.utc)
                     state = monitor.observe(reading, monotonic(), stamp)
                     print(drive_status_line(monitor.target, reading, state, stamp), flush=True)
-                    if count == 0 and startup_snapshot is not None:
+                    if report_path or (count == 0 and startup_snapshot is not None):
                         verdict, temperature, reason = drive_status(reading)
                         first_readings.append({
                             "name": monitor.target.name, "device": monitor.target.device,
@@ -216,6 +216,13 @@ def run(config, knowledge, settings, logs, stop, samples, startup_snapshot=None,
                         })
                 if count == 0 and startup_snapshot is not None:
                     startup_snapshot.set_result(first_readings)
+                if report_path:
+                    pending = report_path.with_suffix(".tmp")
+                    pending.write_text(json.dumps({
+                        "expires_at": datetime.now(timezone.utc).timestamp() + 3 * config.interval_seconds,
+                        "drives": first_readings,
+                    }))
+                    pending.replace(report_path)
                 logs.prune()
                 count += 1
                 if samples is None or count < samples:
@@ -248,6 +255,7 @@ def main():
     parser.add_argument("--env-file", type=Path, default=ROOT / ".env")
     parser.add_argument("--logs-dir", type=Path, default=ROOT / "logs/storage")
     parser.add_argument("--identity-dir", type=Path)
+    parser.add_argument("--report-path", type=Path, help="Publish the latest SMART snapshot for the VM report")
     parser.add_argument("--samples", type=positive_integer)
     validation = parser.add_mutually_exclusive_group()
     validation.add_argument("--check-config", action="store_true")
@@ -285,7 +293,7 @@ def main():
         identity_dir.mkdir(parents=True, exist_ok=True)
         identify(settings, identity_dir)
         logs = EventLogs(args.logs_dir, settings, channels=CHANNELS)
-        run(config, knowledge, settings, logs, stop, args.samples)
+        run(config, knowledge, settings, logs, stop, args.samples, report_path=args.report_path)
     except ValidationError as error:
         for detail in error.errors(include_url=False, include_context=False, include_input=False):
             print(f"Invalid configuration {detail['loc']} ({detail['type']})", file=sys.stderr)

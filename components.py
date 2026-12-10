@@ -75,7 +75,7 @@ def run(knowledge, settings, logs, stop, snapshot):
                         summary += f"\nReason: {reason}."
                 print(f"{stamp.isoformat()} {resource.domain} {resource.name} {status} | {summary}", flush=True)
                 readings.append({"domain": resource.domain, "name": resource.name, "state": status,
-                                 "summary": summary})
+                                 "summary": summary, "metrics": metrics})
             if not snapshot.done():
                 for domain in ("GPU", "PSU"):
                     if not any(resource.domain == domain for resource in resources):

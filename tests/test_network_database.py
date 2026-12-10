@@ -60,7 +60,7 @@ def test_nft_read_only_inspection(monkeypatch):
     assert collector.firewall_input_hook() is None
 
 
-def test_combined_cli_sends_separate_reports_without_external_calls(tmp_path):
+def test_combined_cli_includes_network_in_single_report(tmp_path):
     cfg = tmp_path / "network.yaml"
     cfg.write_text("internet_targets: []\n")
     out = subprocess.run([sys.executable, str(ROOT / "main.py"), "--network", "--samples", "1",
@@ -70,11 +70,11 @@ def test_combined_cli_sends_separate_reports_without_external_calls(tmp_path):
                          capture_output=True, text=True, check=True, timeout=10)
     assert "NETWORK host" in out.stdout and "CPU=" in out.stdout
     cpu_report = json.loads((tmp_path / "logs/notifications.jsonl").read_text().splitlines()[0])
-    net_report = json.loads((tmp_path / "logs/network/notifications.jsonl").read_text().splitlines()[0])
     assert cpu_report["result"]["alert_key"] == "startup"
-    assert "network" not in cpu_report["supporting_observations"]
-    assert net_report["result"]["alert_key"] == "network:startup"
-    assert net_report["supporting_observations"]["network"][0]["domain"] == "NET"
+    assert cpu_report["supporting_observations"]["network"][0]["domain"] == "NET"
+    assert cpu_report["result"]["parse_mode"] == "HTML"
+    assert "<b>Network</b>" in cpu_report["result"]["message"]
+    assert not (tmp_path / "logs/network/notifications.jsonl").exists()
 
 
 def db_event():
