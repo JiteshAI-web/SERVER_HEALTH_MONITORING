@@ -58,7 +58,7 @@ def capacity_mounts(filesystems):
 
 
 def format_health_report(settings, state, timestamp, values, *, storage=None, components=None, network=None,
-                         database=None, filesystems=None, project=None):
+                         database=None, filesystems=None, project=None, storage_reason=None):
     def reading(metric, unit):
         value = values.get(metric)
         return "unavailable" if value is None else f"{value:.1f}{unit}"
@@ -73,7 +73,8 @@ def format_health_report(settings, state, timestamp, values, *, storage=None, co
          f"CPU Utilization: {reading('utilization_pct', '%')} · CPU Temperature: {reading('temperature_c', '°C')}"],
         ["🧠 <b>RAM</b>", *summarize(ram, resource_line, 1)],
         ["🌐 <b>Network</b>", *summarize(network, resource_line, 4)],
-        ["💾 <b>SSD / HDD</b>", *summarize(storage, drive_line, 4)],
+        ["💾 <b>SSD / HDD</b>", *(summarize(storage, drive_line, 4) if storage_reason is None
+                                  else [f"⚪ {escape(storage_reason)}"])],
     ]
     if project is not None:
         sections.insert(1, ["<b>Project service</b>", resource_line(project)])
@@ -89,7 +90,8 @@ def format_health_report(settings, state, timestamp, values, *, storage=None, co
             capacity.append(compact(filesystems.get("reason") or "No readings", 120))
         sections.append(capacity)
     if database is None:
-        sections.append(["🗄 <b>Internal database</b>", "⚪ Monitoring disabled"])
+        sections.append(["🗄 <b>Internal database</b>",
+                         "⚪ Monitoring disabled · Set APP_DB_ENABLED=true in the agent environment file."])
     else:
         query_status = {1: "Query passed", 0: "Query failed"}.get(database["query_ok"], "Query unavailable")
         latency = database["query_round_trip_ms"]
@@ -141,7 +143,7 @@ h2 { margin: 0; font-size: 34px; }
 
 
 def format_report_card(settings, state, timestamp, values, *, storage=None, components=None, network=None,
-                       database=None, filesystems=None, project=None):
+                       database=None, filesystems=None, project=None, storage_reason=None):
     def text(value):
         return escape(str(value))
 
@@ -212,7 +214,7 @@ def format_report_card(settings, state, timestamp, values, *, storage=None, comp
     if database is None:
         db_status = badge("DISABLED")
         db = ('<div class="sub">Set APP_DB_ENABLED=true and add the PostgreSQL database name and '
-              'credentials in .env.</div>')
+              'credentials in the agent environment file.</div>')
     else:
         result = {1: "Read-only query passed", 0: "Read-only query failed"}.get(
             database["query_ok"], "Read-only query unavailable")
@@ -233,7 +235,8 @@ def format_report_card(settings, state, timestamp, values, *, storage=None, comp
     if not mounts:
         reason = text(filesystem_snapshot.get("reason") or "No mounted filesystem capacity was reported.")
         capacity = f'<div class="sub">{reason}</div>'
-    drive_health = (rows(storage, disk) if storage is not None else
+    drive_health = (f'<div class="sub">{text(storage_reason)}</div>' if storage_reason else
+                    rows(storage, disk) if storage is not None else
                     '<div class="sub">Drive checks disabled. Start with --storage. '
                     'If SMART access is denied, run sudo -v and add --storage-sudo.</div>')
     storage_body = ('<h3 class="capacity-title">Mounted filesystem capacity</h3>'

@@ -83,28 +83,27 @@ class NotificationAgent:
                 except queue.Empty:
                     continue
                 try:
-                    image = None
-                    if report_html:
-                        try:
-                            image = render_report_image(report_html)
-                            if report_image:
-                                report_image.write_bytes(image)
-                        except Exception as error:
-                            self.record(key, severity, evidence, delivery="image_error",
-                                        reason=type(error).__name__)
-                    if image is None:
-                        result = self.transport.send(message, self.stop, parse_mode=parse_mode)
-                    else:
-                        result = self.transport.send_report(image, self.stop)
+                    result = self.transport.send(message, self.stop, parse_mode=parse_mode)
                 except Exception as error:
                     result = {"delivery": "failed", "reason": type(error).__name__}
-                self.record(key, severity, evidence, **result)
-                if (not report_html and self.settings.telegram_incident_images
-                        and result.get("delivery") == "sent" and not self.stop.is_set()):
+                self.record(key, severity, evidence, format="text", **result)
+                if self.stop.wait(result.get("backoff_seconds", 0)):
+                    break
+                if report_html:
+                    try:
+                        image = render_report_image(report_html)
+                        if report_image:
+                            report_image.write_bytes(image)
+                        card = self.transport.send_report(image, self.stop)
+                    except Exception as error:
+                        card = {"delivery": "image_error", "reason": type(error).__name__}
+                        logging.getLogger(__name__).warning("Startup PNG failed: %s", type(error).__name__)
+                    self.record(key, severity, evidence, format="startup_image", **card)
+                    self.stop.wait(card.get("backoff_seconds", 0))
+                elif self.settings.telegram_incident_images and result.get("delivery") == "sent":
                     card = send_incident_image(self.transport, self.stop, self.settings, message, severity, evidence)
                     if card:
                         self.record(key, severity, evidence, format="incident_image", **card)
-                self.stop.wait(result.get("backoff_seconds", 0))
         finally:
             self.transport.close()
             while True:

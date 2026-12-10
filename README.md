@@ -19,8 +19,8 @@ Use `-` in place of the database name to skip PostgreSQL. Omit `--storage` if
 you only need mounted filesystem capacity. Setup installs dependencies and
 Chromium, prompts for applicable credentials, and starts monitoring. Its
 configuration lives at `/etc/cpu-health-agent/agent.env`. The startup PNG is
-saved at `/var/lib/cpu-health-agent/server-health.png` and sent to the
-configured Telegram chat if enabled.
+saved at `/var/lib/cpu-health-agent/server-health.png`. When Telegram is enabled,
+the agent sends a formatted text summary followed by the original PNG file.
 
 The project card checks the named systemd service. The database card verifies
 a read-only PostgreSQL query. These checks cover service and database

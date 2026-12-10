@@ -124,3 +124,44 @@ def test_observer_incident_uses_target_identity_and_preserves_evidence(monkeypat
     assert report_image.send_incident_image(
         None, Event(), settings, "DRIVE FAILURE\nDevice: sda", "CRITICAL", {},
     ) == {"delivery": "image_error", "reason": "RuntimeError"}
+
+
+def test_startup_delivers_text_and_saves_and_uploads_the_same_png(tmp_path, monkeypatch):
+    from agents import notification
+
+    sent = []
+    recorded = Event()
+
+    class Transport:
+        def __init__(self, *_args):
+            pass
+
+        def send(self, message, stop, *, parse_mode=None):
+            sent.append((message, parse_mode))
+            return {"delivery": "sent"}
+
+        def send_report(self, image, stop):
+            sent.append(image)
+            return {"delivery": "sent"}
+
+        def close(self):
+            pass
+
+    class Logs:
+        def emit(self, channel, event, result, **kwargs):
+            if result.get("format") == "startup_image":
+                recorded.set()
+
+    monkeypatch.setattr(notification, "TelegramClient", Transport)
+    monkeypatch.setattr(notification, "render_report_image", lambda _document: b"report png")
+    settings = Settings(telegram_enabled=True, telegram_bot_token="123:fake", telegram_chat_id="1")
+    agent = notification.NotificationAgent(settings, Logs(), simulate=False)
+    output = tmp_path / "report.png"
+    try:
+        agent.submit("startup", "<b>Health report</b>", None, {}, parse_mode="HTML",
+                     report_html="<main>Health report</main>", report_image=output)
+        assert recorded.wait(3)
+        assert sent == [("<b>Health report</b>", "HTML"), b"report png"]
+        assert output.read_bytes() == sent[-1]
+    finally:
+        agent.close()

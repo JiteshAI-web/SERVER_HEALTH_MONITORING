@@ -130,6 +130,10 @@ class Orchestrator:
             report_state = state if data["valid"] or state == "CRITICAL" else "UNKNOWN"
             if installed_drives is not None:
                 readings["storage"] = installed_drives
+            elif self.storage_report and "storage" not in readings:
+                readings["storage_reason"] = (
+                    "No fresh SMART snapshot. Check cpu-health-storage.service or rerun setup with --storage."
+                )
             if "filesystems" in observation.details:
                 readings["filesystems"] = observation.details["filesystems"]
             message = format_health_report(self.settings, report_state, stamp, values, **readings)
