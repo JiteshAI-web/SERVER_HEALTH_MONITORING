@@ -123,7 +123,7 @@ def run(config, settings, logs, stop, samples=None):
                             f"{title}\n\nVM: {target.name}\nEndpoint: {target.address} (TCP {target.port})\n"
                             f"{project_line}Observer: {settings.server_name} ({settings.server_group})\n"
                             f"Probe: {reason}\nConsecutive results: {abs(state.streak)}\n{cause_line}"
-                            f"Timestamp: {stamp.isoformat()}"
+                            f"Timestamp: {settings.report_time(stamp).isoformat()}"
                         )
                         notifier.submit(f"{event}:{target.name}", message, severity,
                                         {**evidence, "target_server_name": target.name})

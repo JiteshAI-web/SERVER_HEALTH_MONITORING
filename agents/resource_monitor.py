@@ -61,7 +61,7 @@ class ResourceMonitor:
             f"{heading}\n\nServer: {self.settings.server_name} ({self.settings.server_group})\n"
             f"Server ID: {self.settings.server_id}\nResource: {resource}\n"
             f"State: {state} {STATE_ICONS.get(state, '')}\nRule: {rule_id}\n\n{detail}\n"
-            f"Timestamp: {timestamp.isoformat()}"
+            f"Timestamp: {self.settings.report_time(timestamp).isoformat()}"
         )
         if severity is None and title in {"WARNING", "CRITICAL"}:
             severity = title

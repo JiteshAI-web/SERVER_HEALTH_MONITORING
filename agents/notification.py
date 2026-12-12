@@ -29,7 +29,7 @@ def format_alert(settings, title, state, timestamp, values, plan=None):
             f"\nRULE & ACTION\nRule: {plan['rule_id']}\nDuration: {plan['duration_seconds']:.1f} seconds\n"
             f"Agent Analysis: {plan['explanation']}\nRecommended Action: {plan['recommended_action']}\n"
         )
-    stamp = f"Timestamp: {timestamp.isoformat()}"
+    stamp = f"Timestamp: {settings.report_time(timestamp).isoformat()}"
     return text[:2000 - len(stamp)] + stamp
 
 
@@ -100,7 +100,9 @@ class NotificationAgent:
                         card = self.transport.send_report(pdf, self.stop)
                     except Exception as error:
                         card = {"delivery": "pdf_error", "reason": type(error).__name__}
-                        logging.getLogger(__name__).warning("Startup PDF failed: %s", type(error).__name__)
+                        detail = (str(error) if isinstance(error, FileNotFoundError)
+                                  and str(error).startswith("Chromium is missing.") else type(error).__name__)
+                        logging.getLogger(__name__).warning("Startup PDF failed: %s", detail)
                     self.record(key, severity, evidence, format="startup_pdf", **card)
                     if report_image:
                         try:

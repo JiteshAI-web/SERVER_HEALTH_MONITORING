@@ -119,7 +119,7 @@ class DriveMonitor:
             f"Server ID: {self.settings.server_id}\nDrive: {self.target.name}\n"
             f"Drive type: {self.target.media}\nDevice: {self.target.device}\n"
             f"State: {state} {STATE_ICONS.get(state, '')}\n\n{rule_line}{detail}\n"
-            f"Timestamp: {observation.timestamp.isoformat()}"
+            f"Timestamp: {self.settings.report_time(observation.timestamp).isoformat()}"
         )
         self.notifier.submit(f"storage:{self.target.name}:{rule_id}:{phase}", message[:2000], severity, evidence)
 

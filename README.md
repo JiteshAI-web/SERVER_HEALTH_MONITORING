@@ -37,6 +37,7 @@ edit `.env` in the monitoring checkout.
 ```dotenv
 SERVER_NAME=accounting-vm-01
 PROJECT_NAME=Telegram Accounting Bot
+REPORT_TIMEZONE=Asia/Kolkata
 TELEGRAM_INCIDENT_IMAGES=true
 ```
 

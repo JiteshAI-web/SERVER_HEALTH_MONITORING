@@ -110,7 +110,7 @@ def format_network_report(settings, summaries, timestamp):
             header += "More resources are listed in the network logs.\n\n"
             break
         header += line
-    return header + f"Checked: {timestamp:%d %b %Y · %H:%M:%S UTC}"
+    return header + f"Checked: {settings.report_time(timestamp):%d %b %Y · %I:%M:%S %p %Z}"
 
 
 def display(metrics, details):

@@ -43,6 +43,12 @@ for package in agents collectors rules fsm utils; do
 done
 python3 -m venv "$release/.venv"
 "$release/.venv/bin/python" -m pip install --disable-pip-version-check -r "$release/requirements.txt"
+# Setup creates this shared browser directory on deployments with PDF support.
+# Match Chromium to the staged Playwright release before switching services.
+if [[ -d "$base/browsers" ]]; then
+    PLAYWRIGHT_BROWSERS_PATH="$base/browsers" PLAYWRIGHT_SKIP_BROWSER_GC=1 \
+        "$release/.venv/bin/python" -m playwright install chromium
+fi
 conf=/etc/cpu-health-agent
 for name in network.yaml network_rules.yaml filesystem_rules.yaml app_db_rules.yaml project_rules.yaml; do
     if [[ ! -e "$conf/$name" ]]; then

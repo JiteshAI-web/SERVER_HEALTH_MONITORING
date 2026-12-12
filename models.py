@@ -2,13 +2,15 @@
 import os
 import re
 import socket
+from datetime import datetime
 from pathlib import Path
 from typing import Literal
 from uuid import uuid4
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import yaml
 from dotenv import dotenv_values
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, SecretStr, model_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
 
 ROOT = Path(__file__).resolve().parent
 
@@ -34,6 +36,7 @@ class Settings(BaseModel):
     server_id: str = ""
     server_name: str = ""
     server_group: str = "Development"
+    report_timezone: str = "UTC"
     project_name: str = Field("", max_length=120)
     telegram_incident_images: bool = True
     telegram_enabled: bool = False
@@ -72,6 +75,18 @@ class Settings(BaseModel):
     psu_source: Literal["auto", "hwmon", "ipmi"] = "auto"
     top_processes: int = Field(5, ge=0, le=30)
     stale_interval_factor: float = Field(2.5, gt=1)
+
+    @field_validator("report_timezone")
+    @classmethod
+    def validate_report_timezone(cls, value: str) -> str:
+        try:
+            ZoneInfo(value)
+        except (ZoneInfoNotFoundError, ValueError):
+            raise ValueError("Use an IANA timezone such as Asia/Kolkata or UTC") from None
+        return value
+
+    def report_time(self, timestamp: datetime) -> datetime:
+        return timestamp.astimezone(ZoneInfo(self.report_timezone))
 
     @model_validator(mode="after")
     def database_settings(self):

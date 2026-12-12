@@ -1,5 +1,4 @@
 """Render the combined startup snapshot using Telegram's HTML formatting."""
-from datetime import timezone
 from html import escape
 from textwrap import shorten
 
@@ -63,12 +62,12 @@ def format_health_report(settings, state, timestamp, values, *, storage=None, co
         value = values.get(metric)
         return "unavailable" if value is None else f"{value:.1f}{unit}"
 
-    stamp = timestamp.astimezone(timezone.utc)
+    stamp = settings.report_time(timestamp)
     ram = None if components is None else [row for row in components if row["domain"] == "RAM"]
     sections = [
         ["🖥 <b>Server health report</b>",
          f"<b>{compact(settings.server_name, 70)}</b> · {compact(settings.project_name or settings.server_group, 60)}",
-         f"<i>Startup snapshot · {stamp:%d %b %Y, %H:%M:%S UTC}</i>"],
+         f"<i>Startup snapshot · {stamp:%d %b %Y, %I:%M:%S %p %Z}</i>"],
         [f"⚙️ <b>CPU</b> · {state_label(state)}",
          f"CPU Utilization: {reading('utilization_pct', '%')} · CPU Temperature: {reading('temperature_c', '°C')}"],
         ["🧠 <b>RAM</b>", *summarize(ram, resource_line, 1)],
@@ -244,7 +243,7 @@ def format_report_card(settings, state, timestamp, values, *, storage=None, comp
                     '<h3 class="capacity-title">Drive SMART health</h3>'
                     f'<div class="drive-grid">{drive_health}</div>')
 
-    stamp = timestamp.astimezone(timezone.utc)
+    stamp = settings.report_time(timestamp)
     cards = [
         card("⚙", "CPU", cpu, status=badge(state)),
         card("🧠", "RAM", memory, status=badge(ram["state"]) if ram else ""),
@@ -257,6 +256,6 @@ def format_report_card(settings, state, timestamp, values, *, storage=None, comp
     return (
         f'<!doctype html><html lang="en"><meta charset="utf-8"><style>{CARD_STYLE}</style><main>'
         f'<header><div><h1>🖥 Server health report</h1><p>{text(settings.server_name)} · {text(settings.project_name or settings.server_group)}</p></div></header>'
-        f'<div class="stamp"><strong>● Startup snapshot</strong><small>{stamp:%d %b %Y · %H:%M:%S UTC}</small></div>'
+        f'<div class="stamp"><strong>● Startup snapshot</strong><small>{stamp:%d %b %Y · %I:%M:%S %p %Z}</small></div>'
         f'<div class="grid">{"".join(cards)}</div></main></html>'
     )

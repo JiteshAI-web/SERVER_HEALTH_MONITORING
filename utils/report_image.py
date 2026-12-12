@@ -20,7 +20,11 @@ def render_report(document, *, pdf):
     with sync_playwright() as playwright:
         chromium = playwright.chromium
         if Path(chromium.executable_path).is_file():
-            executable = None
+            executable = chromium.executable_path
+        if not executable:
+            raise FileNotFoundError(
+                "Chromium is missing. Install it with this release's Python and PLAYWRIGHT_BROWSERS_PATH."
+            )
         browser = chromium.launch(executable_path=executable, timeout=10_000)
         try:
             page = browser.new_page(viewport={"width": 1050, "height": 1000}, device_scale_factor=1 if pdf else 3)

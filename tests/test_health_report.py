@@ -165,3 +165,13 @@ def test_startup_delivers_text_and_saves_and_uploads_the_same_pdf(tmp_path, monk
         assert output.read_bytes() == sent[-1]
     finally:
         agent.close()
+
+
+def test_report_formats_the_same_snapshot_in_the_configured_timezone():
+    from agents.health_report import format_report_card
+
+    settings = Settings(report_timezone="Asia/Kolkata")
+    timestamp = datetime(2026, 12, 12, 11, 38, 20, tzinfo=timezone.utc)
+    assert "12 Dec 2026, 05:08:20 PM IST" in format_health_report(settings, "HEALTHY", timestamp, {})
+    assert "12 Dec 2026 · 05:08:20 PM IST" in format_report_card(settings, "HEALTHY", timestamp, {})
+    assert timestamp.isoformat() == "2026-12-12T11:38:20+00:00"
