@@ -38,7 +38,7 @@ def describe(domain, values):
 
 
 
-def run(knowledge, settings, logs, stop, snapshot):
+def run(knowledge, settings, logs, stop, snapshot, *, live_state=None):
     collector = ComponentCollector()
     notifier = NotificationAgent(settings, logs, simulate=False)
     names = tuple(name.strip() for name in settings.psu_hwmon_names.split(",") if name.strip())
@@ -86,6 +86,9 @@ def run(knowledge, settings, logs, stop, snapshot):
                         logs.emit("component_decisions", "component_not_exposed",
                                   {"domain": domain, "state": "UNKNOWN", "reason": summary})
                 snapshot.set_result(readings)
+            if live_state is not None:
+                incidents = [inc for monitor in monitors for inc in getattr(monitor, "current_incidents", ())]
+                live_state.update_domain("components", readings, active_incidents=incidents)
             logs.prune()
             stop.wait(max(0, settings.monitor_interval_seconds - (monotonic() - start)))
     finally:

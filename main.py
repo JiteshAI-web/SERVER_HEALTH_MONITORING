@@ -19,6 +19,7 @@ from models import ROOT, identify, load_settings
 from orchestrator import Orchestrator
 from rules.schema import load_rules
 from utils.cli import positive_integer
+from utils.live_state import LiveHealthStore
 from utils.logger import CHANNELS, EventLogs
 
 
@@ -134,6 +135,7 @@ def main():
         network_snapshot = Future() if network_enabled else None
         database_snapshot = Future() if app_db_rules else None
         project_snapshot = Future() if project_rules else None
+        live_state = LiveHealthStore()
         with ExitStack() as resources:
             logs = EventLogs(directory, settings, channels=(*CHANNELS, *FS_CHANNELS) if filesystem_rules else CHANNELS)
             resources.callback(logs.close)
@@ -146,7 +148,8 @@ def main():
                 # Background writers must finish before their log files close.
                 resources.callback(disk_logs.close)
                 starters.append((storage.run, (disk_config, disk_knowledge, disk_settings, disk_logs,
-                                                stop, None, storage_snapshot), {"use_sudo": args.storage_sudo}))
+                                                stop, None, storage_snapshot),
+                                 {"use_sudo": args.storage_sudo, "live_state": live_state}))
             if component_enabled:
                 component_dir = directory / "components"
                 component_dir.mkdir(parents=True, exist_ok=True)
@@ -155,7 +158,7 @@ def main():
                 component_logs = EventLogs(component_dir, component_settings, channels=components.CHANNELS, database=logs.database)
                 resources.callback(component_logs.close)
                 starters.append((components.run, (component_knowledge, component_settings, component_logs,
-                                                   stop, component_snapshot), {}))
+                                                   stop, component_snapshot), {"live_state": live_state}))
             if net_config is not None:
                 net_dir = directory / "network"
                 net_dir.mkdir(parents=True, exist_ok=True)
@@ -163,19 +166,21 @@ def main():
                 net_logs = EventLogs(net_dir, net_settings, channels=network.CHANNELS, database=logs.database)
                 resources.callback(net_logs.close)
                 starters.append((network.run, (net_config, net_knowledge, net_settings, net_logs,
-                                                stop), {"startup_snapshot": network_snapshot}))
+                                                stop), {"startup_snapshot": network_snapshot, "live_state": live_state}))
             if app_db_rules:
                 db_dir = directory / "database"
                 db_dir.mkdir(parents=True, exist_ok=True)
                 db_logs = EventLogs(db_dir, settings, channels=database_health.CHANNELS, database=logs.database)
                 resources.callback(db_logs.close)
-                starters.append((database_health.run, (app_db_rules, settings, db_logs, stop, database_snapshot), {}))
+                starters.append((database_health.run, (app_db_rules, settings, db_logs, stop, database_snapshot),
+                                 {"live_state": live_state}))
             if project_rules:
                 project_dir = directory / "project"
                 project_dir.mkdir(parents=True, exist_ok=True)
                 project_logs = EventLogs(project_dir, settings, channels=project_health.CHANNELS, database=logs.database)
                 resources.callback(project_logs.close)
-                starters.append((project_health.run, (project_rules, settings, project_logs, stop, project_snapshot), {}))
+                starters.append((project_health.run, (project_rules, settings, project_logs, stop, project_snapshot),
+                                 {"live_state": live_state}))
             worker = resources.enter_context(ThreadPoolExecutor(max_workers=max(1, len(starters))))
             resources.callback(stop.set)
             tasks = [worker.submit(function, *arguments, **options) for function, arguments, options in starters]
@@ -187,7 +192,7 @@ def main():
                              database_snapshot=database_snapshot, filesystem_rules=filesystem_rules,
                              report_image=args.report_image, report_pdf=args.report_pdf,
                              project_snapshot=project_snapshot,
-                             storage_report=args.storage_report).run(stop, args.samples)
+                             storage_report=args.storage_report, live_state=live_state).run(stop, args.samples)
             finally:
                 stop.set()
                 for task in tasks:

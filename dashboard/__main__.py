@@ -1,52 +1,55 @@
-"""Private fleet dashboard for the PostgreSQL event store."""
+"""Flask application and command-line entry point for the private fleet dashboard."""
 import argparse
-import base64
-import binascii
 import hmac
-from http import HTTPStatus
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
 import sys
-from threading import Lock
-from time import monotonic
 
 from dotenv import dotenv_values
+from flask import Flask, jsonify, request, send_from_directory
+from waitress import serve
 
 from dashboard.data import FleetStore
 from models import ROOT, load_settings
 
 WEB = Path(__file__).with_name("web")
-ASSETS = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
-          "/style.css": ("style.css", "text/css")}
 
 
 def authenticate(header, accounts):
+    """Return the role for a valid HTTP Basic Authorization header."""
     if not header or not header.startswith("Basic "):
         return None
+    from base64 import b64decode
+    import binascii
     try:
-        pair = base64.b64decode(header[6:], validate=True).decode("utf-8")
+        pair = b64decode(header[6:], validate=True).decode("utf-8")
     except (ValueError, binascii.Error):
         return None
+    candidate = pair.encode()
     for role, username, password in accounts:
-        if hmac.compare_digest(pair.encode(), f"{username}:{password}".encode()):
+        if hmac.compare_digest(candidate, f"{username}:{password}".encode()):
             return role
     return None
 
 
 class FleetCache:
+    """Share a short-lived fleet snapshot across concurrent requests."""
     def __init__(self, store, stale_after):
+        from threading import Lock
+        from time import monotonic
         self.store = store
         self.stale_after = stale_after
         self.lock = Lock()
+        self._monotonic = monotonic
         self.until = 0
+        self.payload = None
 
     def read(self):
         with self.lock:
-            if monotonic() >= self.until:
+            if self._monotonic() >= self.until:
                 self.payload = self.store.read(self.stale_after)
-                self.until = monotonic() + 2
+                self.until = self._monotonic() + 2
             return self.payload
 
     def rename(self, server_id, name):
@@ -56,78 +59,65 @@ class FleetCache:
             return saved
 
 
-def handler(fleet, accounts):
-    class DashboardHandler(BaseHTTPRequestHandler):
-        def setup(self):
-            self.request.settimeout(10)
-            super().setup()
+def create_app(fleet, accounts):
+    app = Flask(__name__, static_folder=None)
+    app.config["MAX_CONTENT_LENGTH"] = 2048
 
-        def reply(self, status, body, content_type="application/json", *, challenge=False):
-            self.send_response(status)
-            self.send_header("Content-Type", f"{content_type}; charset=utf-8")
-            self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", "no-store")
-            self.send_header("X-Content-Type-Options", "nosniff")
-            self.send_header("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; base-uri 'none'")
-            if challenge:
-                self.send_header("WWW-Authenticate", 'Basic realm="Fleet Health", charset="UTF-8"')
-            self.end_headers()
-            self.wfile.write(body)
+    @app.before_request
+    def require_login():
+        role = authenticate(request.headers.get("Authorization"), accounts)
+        if role is None:
+            response = jsonify(error="Sign in to view the fleet.")
+            response.status_code = 401
+            response.headers["WWW-Authenticate"] = 'Basic realm="Fleet Health", charset="UTF-8"'
+            return response
+        request.dashboard_role = role
 
-        def jsonify(self, status, data, **kwargs):
-            self.reply(status, json.dumps(data, ensure_ascii=False).encode(), **kwargs)
+    @app.after_request
+    def security_headers(response):
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Content-Security-Policy"] = "default-src 'self'; frame-ancestors 'none'; base-uri 'none'"
+        return response
 
-        def role(self):
-            role = authenticate(self.headers.get("Authorization"), accounts)
-            if role is None:
-                self.jsonify(HTTPStatus.UNAUTHORIZED, {"error": "Sign in to view the fleet."}, challenge=True)
-            return role
+    @app.get("/")
+    def index():
+        return send_from_directory(WEB, "index.html")
 
-        def do_GET(self):
-            role = self.role()
-            if role is None:
-                return
-            if self.path in ASSETS:
-                filename, content_type = ASSETS[self.path]
-                self.reply(HTTPStatus.OK, (WEB / filename).read_bytes(), content_type)
-            elif self.path == "/api/fleet":
-                try:
-                    self.jsonify(HTTPStatus.OK, {**fleet.read(), "can_edit": role == "admin"})
-                except (RuntimeError, ValueError):
-                    self.jsonify(HTTPStatus.SERVICE_UNAVAILABLE, {"error": "Fleet database unavailable."})
-            else:
-                self.jsonify(HTTPStatus.NOT_FOUND, {"error": "Page not found."})
+    @app.get("/app.js")
+    def javascript():
+        return send_from_directory(WEB, "app.js", mimetype="text/javascript")
 
-        def do_POST(self):
-            role = self.role()
-            if role is None:
-                return
-            if self.path != "/api/rename":
-                self.jsonify(HTTPStatus.NOT_FOUND, {"error": "Action not found."})
-                return
-            if role != "admin":
-                self.jsonify(HTTPStatus.FORBIDDEN, {"error": "Administrator access required."})
-                return
-            if self.headers.get_content_type() != "application/json" or self.headers.get("Sec-Fetch-Site") == "cross-site":
-                self.jsonify(HTTPStatus.BAD_REQUEST, {"error": "Invalid request."})
-                return
-            try:
-                size = int(self.headers.get("Content-Length", "0"))
-                if not 1 <= size <= 2048:
-                    raise ValueError("Invalid request size.")
-                data = json.loads(self.rfile.read(size))
-                if not isinstance(data, dict) or not all(isinstance(data.get(key), str) for key in ("id", "name")):
-                    raise ValueError("Server ID and name are required.")
-                if not fleet.rename(data["id"], data["name"]):
-                    self.jsonify(HTTPStatus.NOT_FOUND, {"error": "Server not found."})
-                    return
-                self.jsonify(HTTPStatus.OK, {"name": data["name"].strip()})
-            except (ValueError, UnicodeError):
-                self.jsonify(HTTPStatus.BAD_REQUEST, {"error": "Enter a name of 1–80 printable characters."})
-            except RuntimeError:
-                self.jsonify(HTTPStatus.SERVICE_UNAVAILABLE, {"error": "Unable to save the name. Check database access."})
+    @app.get("/style.css")
+    def stylesheet():
+        return send_from_directory(WEB, "style.css", mimetype="text/css")
 
-    return DashboardHandler
+    @app.get("/api/fleet")
+    def get_fleet():
+        try:
+            return jsonify(**fleet.read(), can_edit=request.dashboard_role == "admin")
+        except (RuntimeError, ValueError):
+            return jsonify(error="Fleet database unavailable."), 503
+
+    @app.post("/api/rename")
+    def rename():
+        if request.dashboard_role != "admin":
+            return jsonify(error="Administrator access required."), 403
+        if not request.is_json or request.headers.get("Sec-Fetch-Site") == "cross-site":
+            return jsonify(error="Invalid request."), 400
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict) or not all(isinstance(data.get(key), str) for key in ("id", "name")):
+            return jsonify(error="Server ID and name are required."), 400
+        try:
+            if not fleet.rename(data["id"], data["name"]):
+                return jsonify(error="Server not found."), 404
+            return jsonify(name=data["name"].strip())
+        except ValueError:
+            return jsonify(error="Enter a name of 1–80 printable characters."), 400
+        except RuntimeError:
+            return jsonify(error="Unable to save the name. Check database access."), 503
+
+    return app
 
 
 def main():
@@ -158,23 +148,16 @@ def main():
             print(f"Dashboard database verified ({len(fleet['servers'])} servers).")
             return 0
         env = {**dotenv_values(args.env_file), **os.environ}
-        admin = env.get("DASHBOARD_ADMIN_PASSWORD") or ""
-        viewer = env.get("DASHBOARD_VIEWER_PASSWORD") or ""
+        admin, viewer = env.get("DASHBOARD_ADMIN_PASSWORD") or "", env.get("DASHBOARD_VIEWER_PASSWORD") or ""
         if not admin or not viewer or admin == viewer:
             raise ValueError("Set distinct DASHBOARD_ADMIN_PASSWORD and DASHBOARD_VIEWER_PASSWORD values.")
         accounts = (("admin", "admin", admin), ("viewer", "viewer", viewer))
-        if args.host == "::1":
-            import socket
-            server_type = type("IPv6DashboardServer", (ThreadingHTTPServer,), {"address_family": socket.AF_INET6})
-        else:
-            server_type = ThreadingHTTPServer
-        with server_type((args.host, args.port), handler(FleetCache(store, args.stale_seconds), accounts)) as server:
-            print(f"Fleet dashboard listening on port {args.port} (loopback only).", flush=True)
-            server.serve_forever()
+        print(f"Fleet dashboard listening on {args.host}:{args.port}.", flush=True)
+        serve(create_app(FleetCache(store, args.stale_seconds), accounts),
+              host=args.host, port=args.port, threads=8)
     except KeyboardInterrupt:
         return 0
     except (OSError, ValueError, RuntimeError) as error:
-        # Validation errors can include config inputs. Do not print them.
         from pydantic import ValidationError
         print("Invalid dashboard settings." if isinstance(error, ValidationError) else str(error), file=sys.stderr)
         return 2

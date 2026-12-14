@@ -143,7 +143,7 @@ def display(metrics, details):
     return f"Link: {link} | IP: {address}{dhcp}"
 
 
-def run(config, knowledge, settings, logs, stop, samples=None, *, startup_snapshot=None):
+def run(config, knowledge, settings, logs, stop, samples=None, *, startup_snapshot=None, live_state=None):
     notifier = NotificationAgent(settings, logs, simulate=False)
     internet_delivery = InternetOutbox(settings, logs) if config.internet_targets else None
     collector = signals.InterfaceCollector()
@@ -223,7 +223,12 @@ def run(config, knowledge, settings, logs, stop, samples=None, *, startup_snapsh
                     summary = display(metrics, details)
                     print(f"{stamp.isoformat()} NETWORK {check.resource.name} {state} | {summary}", flush=True)
                     summaries.append({"domain": "NET", "name": check.resource.name, "state": state,
-                                      "summary": summary})
+                                      "summary": summary, "metrics": metrics, "details": details})
+                if live_state is not None:
+                    net_monitors = [internet, local, *links.values(), *(check for _, check in targets)]
+                    net_incidents = [inc for item in net_monitors if item is not None
+                                     for inc in getattr(item, "current_incidents", ())]
+                    live_state.update_domain("network", summaries, active_incidents=net_incidents)
                 if count == 0 and startup_snapshot is not None:
                     startup_snapshot.set_result(summaries)
                 elif count == 0:

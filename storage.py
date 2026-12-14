@@ -108,6 +108,7 @@ class DriveMonitor:
         self.health = ResourceHealth(self.knowledge, self.settings)
         self.startup_reported = False
         self.first_valid_reported = False
+        self.current_incidents = []
 
     def emit(self, channel, kind, outcome, evidence, stamp, severity=None):
         self.logs.emit(channel, kind, outcome, observations=evidence, timestamp=stamp, severity=severity)
@@ -137,6 +138,31 @@ class DriveMonitor:
                                   details=details)
         results, data, previous, state, active, recovery, activated, new_data_failure = (
             self.health.assess(observation, now))
+        incidents = []
+        for result in active:
+            rule = self.health.maintenance.rules.get(result.rule_id)
+            incidents.append({
+                "domain": "Storage",
+                "resource": self.target.name,
+                "rule_id": result.rule_id,
+                "severity": result.severity,
+                "explanation": rule.explanation if rule else result.rule_id,
+                "action": rule.action if rule else "",
+                "duration_seconds": result.duration_seconds,
+            })
+        if data["active"]:
+            missing_detail = "; ".join(observation.unavailable.get(name, "required reading missing")
+                                       for name in data["missing_metrics"]) or "Readings delayed."
+            incidents.append({
+                "domain": "Storage",
+                "resource": self.target.name,
+                "rule_id": data["rule_id"],
+                "severity": "UNKNOWN",
+                "explanation": missing_detail,
+                "action": "Check drive access, smartmontools permissions, and device path.",
+                "duration_seconds": 0,
+            })
+        self.current_incidents = incidents
         self.emit("storage_metrics", "storage_observation", {"valid": data["valid"]},
                   {**evidence, **observation.model_dump(mode="json")}, stamp)
         self.emit("storage_decisions", "storage_evaluation", {
@@ -189,7 +215,7 @@ class DriveMonitor:
         return state
 
 
-def run(config, knowledge, settings, logs, stop, samples, startup_snapshot=None, *, use_sudo=False, report_path=None):
+def run(config, knowledge, settings, logs, stop, samples, startup_snapshot=None, *, use_sudo=False, report_path=None, live_state=None):
     notifier = NotificationAgent(settings, logs, simulate=False)
     monitors = [DriveMonitor(target, knowledge, settings, logs, notifier,
                              combined_startup=startup_snapshot is not None) for target in config.targets]
@@ -207,13 +233,16 @@ def run(config, knowledge, settings, logs, stop, samples, startup_snapshot=None,
                     stamp = datetime.now(timezone.utc)
                     state = monitor.observe(reading, monotonic(), stamp)
                     print(drive_status_line(monitor.target, reading, state, stamp), flush=True)
-                    if report_path or (count == 0 and startup_snapshot is not None):
+                    if report_path or live_state is not None or (count == 0 and startup_snapshot is not None):
                         verdict, temperature, reason = drive_status(reading)
                         first_readings.append({
                             "name": monitor.target.name, "device": monitor.target.device,
                             "media": monitor.target.media, "state": state,
                             "smart": verdict, "temperature": temperature, "reason": reason,
                         })
+                if live_state is not None:
+                    incidents = [inc for monitor in monitors for inc in getattr(monitor, "current_incidents", ())]
+                    live_state.update_domain("storage", first_readings, active_incidents=incidents)
                 if count == 0 and startup_snapshot is not None:
                     startup_snapshot.set_result(first_readings)
                 if report_path:

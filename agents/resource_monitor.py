@@ -13,11 +13,37 @@ class ResourceMonitor:
         self.logs = logs
         self.notifier = notifier
         self.ever_readable = False
+        self.current_incidents = []
 
     def observe(self, observation, now):
         _, data, previous, state, active, recovery, activated, new_data_failure = self.health.assess(observation, now)
         domain, resource = self.resource.domain, self.resource.name
         identity = {"domain": domain, "resource": resource}
+        incidents = []
+        for result in active:
+            rule = self.health.maintenance.rules.get(result.rule_id)
+            incidents.append({
+                "domain": domain,
+                "resource": resource,
+                "rule_id": result.rule_id,
+                "severity": result.severity,
+                "explanation": rule.explanation if rule else result.rule_id,
+                "action": rule.action if rule else "",
+                "duration_seconds": result.duration_seconds,
+            })
+        if data["active"]:
+            missing_detail = "; ".join(observation.unavailable.get(metric, "required reading missing")
+                                       for metric in data["missing_metrics"]) or "Readings delayed."
+            incidents.append({
+                "domain": domain,
+                "resource": resource,
+                "rule_id": data["rule_id"],
+                "severity": "UNKNOWN",
+                "explanation": missing_detail,
+                "action": "Check sensor permissions, kernel interfaces and collection intervals.",
+                "duration_seconds": 0,
+            })
+        self.current_incidents = incidents
         self.logs.emit(f"{self.prefix}_metrics", f"{self.prefix}_observation", {"valid": data["valid"]},
                        observations={**identity, **observation.model_dump(mode="json")},
                        timestamp=observation.timestamp)

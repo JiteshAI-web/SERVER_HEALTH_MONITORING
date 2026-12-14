@@ -1,10 +1,9 @@
 from base64 import b64encode
 from datetime import datetime, timedelta, timezone
-from io import BytesIO
 
 import pytest
 
-from dashboard.__main__ import handler
+from dashboard.__main__ import create_app
 from dashboard.data import build_fleet, sql_text
 
 NOW = datetime(2026, 12, 3, tzinfo=timezone.utc)
@@ -54,23 +53,8 @@ def test_sql_alias_input_does_not_appear_in_query():
     assert value.encode().hex() in sql_text(value)
 
 
-class FakeSocket:
-    def __init__(self, request):
-        self.input = BytesIO(request)
-        self.output = bytearray()
-
-    def settimeout(self, value):
-        pass
-
-    def makefile(self, *args):
-        return self.input
-
-    def sendall(self, data):
-        self.output.extend(data)
-
-
 @pytest.mark.parametrize("role,status", [("", 401), ("viewer", 403), ("admin", 200)])
-def test_rename_permissions_without_network_socket(role, status):
+def test_rename_permissions(role, status):
     saved = []
 
     class Fleet:
@@ -79,12 +63,10 @@ def test_rename_permissions_without_network_socket(role, status):
             return True
 
     auth = b64encode(f"{role}:pass".encode()).decode()
-    payload = b'{"id":"test","name":"Database VM"}'
-    request = (f"POST /api/rename HTTP/1.0\r\nAuthorization: Basic {auth}\r\n"
-               f"Content-Type: application/json\r\nContent-Length: {len(payload)}\r\n\r\n").encode() + payload
-    socket = FakeSocket(request)
-    handler(Fleet(), [("admin", "admin", "pass"), ("viewer", "viewer", "pass")])(socket, ("localhost", 1), None)
-    assert socket.output.startswith(f"HTTP/1.0 {status}".encode())
+    app = create_app(Fleet(), [("admin", "admin", "pass"), ("viewer", "viewer", "pass")])
+    response = app.test_client().post("/api/rename", headers={"Authorization": f"Basic {auth}"},
+                                      json={"id": "test", "name": "Database VM"})
+    assert response.status_code == status
     assert saved == ([("test", "Database VM")] if role == "admin" else [])
 
 

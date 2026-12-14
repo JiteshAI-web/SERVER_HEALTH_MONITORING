@@ -40,7 +40,7 @@ def observe(unit):
                        details={"systemd_state": status})
 
 
-def run(knowledge, settings, logs, stop, snapshot):
+def run(knowledge, settings, logs, stop, snapshot, *, live_state=None):
     service = settings.project_service
     notifier = NotificationAgent(settings, logs, simulate=False)
     monitor = ResourceMonitor(Resource("APP", service), knowledge,
@@ -52,8 +52,11 @@ def run(knowledge, settings, logs, stop, snapshot):
             observation = observe(service)
             state = monitor.observe(observation, monotonic())
             status = observation.details["systemd_state"]
+            snapshot_row = {"name": service, "state": state, "summary": f"systemd: {status}"}
+            if live_state is not None:
+                live_state.update_domain("project", snapshot_row, active_incidents=monitor.current_incidents)
             if not snapshot.done():
-                snapshot.set_result({"name": service, "state": state, "summary": f"systemd: {status}"})
+                snapshot.set_result(snapshot_row)
             print(f"{observation.timestamp.isoformat()} PROJECT {service} {state} | systemd: {status}", flush=True)
             logs.prune()
             stop.wait(max(0, INTERVAL_SECONDS - (monotonic() - started)))

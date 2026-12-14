@@ -10,19 +10,27 @@ from agents.analysis import AnalysisAgent
 from agents.decision import DecisionAgent
 from agents.maintenance import MaintenanceAgent
 from agents.notification import NotificationAgent, format_alert
-from agents.health_report import format_health_report, format_report_card
+from agents.health_report import (
+    build_status_caption,
+    format_a4_report,
+    format_health_report,
+    format_report_card,
+)
 from agents.perception import PerceptionAgent
 from agents.reasoning import ReasoningAgent
+from agents.telegram_bot import TelegramBotListener, report_keyboard, server_token
 from agents.verification import VerificationAgent
 from collectors.simulation import observations
 from models import Observation
 from agents.filesystem import FilesystemRules
+from utils.live_state import LiveHealthStore
+from utils.log_inspector import summarize_logs
 
 
 class Orchestrator:
     def __init__(self, settings, knowledge, logs, simulate=False, *, storage_snapshot=None, component_snapshot=None, network_snapshot=None,
                  database_snapshot=None, filesystem_rules=None, report_image=None, report_pdf=None, project_snapshot=None,
-                 storage_report=None):
+                 storage_report=None, live_state=None):
         self.settings = settings
         self.logs = logs
         self.simulate = simulate
@@ -37,13 +45,19 @@ class Orchestrator:
         self.report_pdf = report_pdf
         self.project_snapshot = project_snapshot
         self.storage_report = storage_report
-        self.storage_report_deadline = None
+        self.live_state = live_state if live_state is not None else LiveHealthStore()
+        self.latest_readings = {}
         self.analysis = AnalysisAgent(settings)
         self.reasoning = ReasoningAgent(knowledge, settings)
         self.decision = DecisionAgent(VerificationAgent(knowledge.recovery))
         self.maintenance = MaintenanceAgent(knowledge)
         self.notifications = NotificationAgent(settings, logs, simulate)
         self.filesystem = FilesystemRules(filesystem_rules, settings, logs, self.notifications) if filesystem_rules else None
+        self.storage_report_deadline = None
+        self.bot_listener = (
+            TelegramBotListener(settings, logs, self.live_report_snapshot)
+            if settings.telegram_enabled and settings.telegram_interactive and not simulate else None
+        )
 
     def alert(self, key, title, state, observation, values, severity=None, plan=None):
         message = format_alert(self.settings, title, state, observation.timestamp, values, plan)
@@ -109,6 +123,18 @@ class Orchestrator:
         if previous != state:
             self.logs.emit("state_transitions", "health_state_changed", decision,
                            observations=evidence, severity=severity, timestamp=stamp)
+        if self.filesystem is not None and not stale:
+            self.filesystem.observe(observation, now)
+        active_plans = [self.maintenance.plan(result, observation) for result in active]
+        cpu_report_state = state if data["valid"] or state == "CRITICAL" else "UNKNOWN"
+        fs_snapshot = (self.filesystem.current_snapshot() if self.filesystem is not None
+                       else observation.details.get("filesystems"))
+        self.live_state.update_cpu(
+            state=cpu_report_state, timestamp=stamp, values=values,
+            active_rules=active_plans, data_failure=data,
+            filesystems=fs_snapshot,
+            fs_monitors=self.filesystem.monitors if self.filesystem is not None else None,
+        )
         snapshots = {"storage": self.storage_snapshot, "components": self.component_snapshot,
                      "network": self.network_snapshot, "database": self.database_snapshot,
                      "project": self.project_snapshot}
@@ -128,21 +154,40 @@ class Orchestrator:
         if not self.startup_reported and ready:
             readings = {name: snapshot.result() for name, snapshot in snapshots.items()
                         if snapshot is not None}
-            report_state = state if data["valid"] or state == "CRITICAL" else "UNKNOWN"
+            report_state = cpu_report_state
             if installed_drives is not None:
                 readings["storage"] = installed_drives
             elif self.storage_report and "storage" not in readings:
                 readings["storage_reason"] = (
                     "No fresh SMART snapshot. Check cpu-health-storage.service or rerun setup with --storage."
                 )
-            if "filesystems" in observation.details:
-                readings["filesystems"] = observation.details["filesystems"]
+            if fs_snapshot is not None:
+                readings["filesystems"] = fs_snapshot
+            self.latest_readings = dict(readings)
+            live = self.live_state.snapshot()
+            incidents = live["incidents"]
             message = format_health_report(self.settings, report_state, stamp, values, **readings)
-            document = (format_report_card(self.settings, report_state, stamp, values, **readings)
-                        if self.settings.telegram_enabled or self.report_image or self.report_pdf else None)
+            need_visual = self.settings.telegram_enabled or self.report_image or self.report_pdf
+            document = (format_report_card(self.settings, report_state, stamp, values,
+                                           incidents=incidents, **readings)
+                        if need_visual else None)
+            a4_document = (format_a4_report(self.settings, report_state, stamp, values,
+                                            incidents=incidents,
+                                            log_summary=summarize_logs(self.logs.directory, self.settings),
+                                            **readings)
+                           if self.report_pdf else None)
+            caption = (build_status_caption(self.settings, report_state, stamp,
+                                            incidents=incidents, **readings)
+                       if self.settings.telegram_enabled and not self.simulate else None)
+            keyboard = (report_keyboard(server_token(self.settings.server_id, self.settings.server_name))
+                        if self.settings.telegram_enabled and self.settings.telegram_interactive and not self.simulate
+                        else None)
             self.startup_reported = True
-            self.notifications.submit("startup", message, None, {**evidence, **readings}, parse_mode="HTML",
-                                      report_html=document, report_image=self.report_image, report_pdf=self.report_pdf)
+            self.notifications.submit(
+                "startup", message, None, {**evidence, **readings}, parse_mode="HTML",
+                report_html=document, report_image=self.report_image, report_pdf=self.report_pdf,
+                report_caption=caption, reply_markup=keyboard, report_a4_html=a4_document,
+            )
         for result in active:
             if result.activated:
                 plan = self.maintenance.plan(result, observation)
@@ -170,8 +215,6 @@ class Orchestrator:
                     "supporting_observations": data}
             self.alert("data_failure", "CPU MONITORING DATA FAILURE", state, observation, values, "UNKNOWN", plan)
         self.data_alerted = data["active"]
-        if self.filesystem is not None and not stale:
-            self.filesystem.observe(observation, now)
         if previous in {"WARNING", "CRITICAL", "UNKNOWN", "RECOVERY"} or state == "RECOVERY":
             self.logs.emit("recovery", "recovery_verified" if recovery["complete"] and state == "HEALTHY"
                            else "recovery_check", recovery, observations=evidence, timestamp=stamp)
@@ -192,11 +235,44 @@ class Orchestrator:
         print(f"{stamp.isoformat()} {self.settings.server_name} {state:12} {fields} rules={rules}"
               f"{' simulation=' + phase if phase else ''}", flush=True)
 
+    def live_report_snapshot(self):
+        live = self.live_state.snapshot()
+        cpu = live["cpu"]
+        if cpu is None:
+            return None
+        readings = dict(self.latest_readings)
+        for domain in ("storage", "components", "network", "database", "project"):
+            if domain in live["domains"]:
+                readings[domain] = live["domains"][domain]
+        if live["filesystems"]:
+            readings["filesystems"] = live["filesystems"]
+        if self.storage_report and self.storage_snapshot is None and "storage" not in live["domains"]:
+            try:
+                snapshot = json.loads(self.storage_report.read_text())
+                if time.time() <= snapshot["expires_at"]:
+                    readings["storage"] = snapshot["drives"]
+                    readings.pop("storage_reason", None)
+                else:
+                    readings["storage_reason"] = (
+                        "No fresh SMART snapshot. Check cpu-health-storage.service or rerun setup with --storage."
+                    )
+            except (OSError, ValueError, TypeError, KeyError):
+                pass
+        return {
+            "state": cpu["state"],
+            "timestamp": cpu["timestamp"],
+            "values": cpu["values"],
+            "readings": readings,
+            "incidents": live["incidents"],
+        }
+
     def run(self, stop, samples=None):
         startup = datetime.now(timezone.utc)
         self.logs.emit("agent_decisions", "agent_started", {
             "mode": "simulation" if self.simulate else "real", "fsm_backend": self.decision.fsm.backend,
         }, timestamp=startup)
+        if self.bot_listener is not None:
+            self.bot_listener.start()
         try:
             if self.simulate:
                 for index, (elapsed, sample) in enumerate(observations(startup, 5.0)):
@@ -206,6 +282,8 @@ class Orchestrator:
             else:
                 self.run_real(stop, samples)
         finally:
+            if self.bot_listener is not None:
+                self.bot_listener.close()
             self.notifications.close()
             self.logs.emit("agent_decisions", "agent_stopped", {"reason": "monitoring loop exited"})
 

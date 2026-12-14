@@ -34,7 +34,7 @@ def observe(connection, binary):
     )
 
 
-def run(knowledge, settings, logs, stop, startup_snapshot=None):
+def run(knowledge, settings, logs, stop, startup_snapshot=None, *, live_state=None):
     connection = settings.model_copy(update={
         f"db_{field}": getattr(settings, f"app_db_{field}")
         for field in ("host", "port", "name", "user", "password", "sslmode", "sslrootcert")
@@ -49,11 +49,14 @@ def run(knowledge, settings, logs, stop, startup_snapshot=None):
             observation = observe(connection, shutil.which("psql"))
             state = monitor.observe(observation, monotonic())
             metrics = observation.metrics
+            snapshot_row = {
+                "state": state, **metrics,
+                "reason": observation.unavailable.get("query_ok"),
+            }
+            if live_state is not None:
+                live_state.update_domain("database", snapshot_row, active_incidents=monitor.current_incidents)
             if startup_snapshot is not None and not startup_snapshot.done():
-                startup_snapshot.set_result({
-                    "state": state, **metrics,
-                    "reason": observation.unavailable.get("query_ok"),
-                })
+                startup_snapshot.set_result(snapshot_row)
             print(f"{observation.timestamp.isoformat()} DATABASE {state} | "
                   f"query_ok={metrics['query_ok']} round_trip_ms={metrics['query_round_trip_ms']}", flush=True)
             logs.prune()

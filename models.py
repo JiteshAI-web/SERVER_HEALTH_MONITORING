@@ -40,6 +40,7 @@ class Settings(BaseModel):
     project_name: str = Field("", max_length=120)
     telegram_incident_images: bool = True
     telegram_enabled: bool = False
+    telegram_interactive: bool = True
     telegram_bot_token: SecretStr = SecretStr("")
     telegram_chat_id: str = ""
     telegram_alert_cooldown_seconds: float = Field(300, ge=0)

@@ -24,12 +24,27 @@ class FilesystemRules:
         self.notifier = notifier
         self.monitors = {}
         self.last_sample = None
+        self.latest_sample = None
+
+    def current_snapshot(self):
+        if not self.latest_sample:
+            return None
+        mounts = []
+        for row in self.latest_sample.get("mounts", []):
+            item = dict(row)
+            monitor = self.monitors.get(row["mount"])
+            if monitor is not None:
+                st = monitor.health.decision.fsm.state
+                item["state"] = "UNKNOWN" if st == "INITIALIZING" else st
+            mounts.append(item)
+        return {**self.latest_sample, "mounts": mounts}
 
     def observe(self, observation, now):
         sample = observation.details.get("filesystems")
         if not sample or sample["sampled_at"] == self.last_sample:
             return
         self.last_sample = sample["sampled_at"]
+        self.latest_sample = sample
         mounts = {}
         seen = set()
         for row in sorted(sample["mounts"], key=lambda item: (item["mount"] != "/", len(item["mount"]), item["mount"])):

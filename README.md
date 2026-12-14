@@ -427,4 +427,4 @@ flowchart LR
 
 ## Fleet dashboard
 
-The private fleet dashboard uses the same PostgreSQL event store as the agents. It shows server availability, rule health, CPU, RAM, network, graphics visibility, and recent incidents. Admins can rename servers by persistent ID. Executives can sign in with the read-only viewer account. The [dashboard deployment guide](docs/DASHBOARD_DEPLOYMENT.md) covers the database VM, dashboard VM, per-VM agents, and independent observer.
+The private Flask fleet dashboard uses the same PostgreSQL event store as the agents and runs under the threaded Waitress WSGI server. It shows server availability, rule health, CPU, RAM, network, graphics visibility, and recent incidents. Admins can rename servers by persistent ID. Executives can sign in with the read-only viewer account. A short shared cache reduces repeated PostgreSQL queries while the dashboard refreshes. The [dashboard deployment guide](docs/DASHBOARD_DEPLOYMENT.md) covers the database VM, dashboard VM, per-VM agents, and independent observer.
