@@ -1,11 +1,26 @@
 """Asynchronous, bounded Telegram delivery and event formatting."""
+import json
 import logging
 import queue
 from threading import Event, Thread
-from time import monotonic
+from time import monotonic, time_ns
+from uuid import uuid4
 
 from utils.report_image import render_a4_pdf, render_report_image, render_report_pdf, send_incident_pdf
 from utils.telegram import TelegramClient
+
+
+def _is_transient_failure(result):
+    if result.get("delivery") != "failed":
+        return False
+    reason = str(result.get("reason") or "")
+    if reason.startswith("HTTP "):
+        try:
+            code = int(reason.split(" ", 1)[1])
+            return code in {408, 429} or code >= 500
+        except ValueError:
+            return False
+    return True
 
 
 STATE_ICONS = {
@@ -34,15 +49,21 @@ def format_alert(settings, title, state, timestamp, values, plan=None):
 
 
 class NotificationAgent:
-    def __init__(self, settings, logs, simulate):
+    def __init__(self, settings, logs, simulate, *, retry_seconds=15):
         self.settings = settings
         self.logs = logs
         self.simulate = simulate
+        self.retry_seconds = retry_seconds
+        log_dir = getattr(logs, "directory", None)
+        self.outbox_dir = (log_dir / "telegram-outbox") if log_dir is not None else None
         self.pending = queue.Queue(maxsize=64)
         self.stop = Event()
         self.last = {}
+        self.next_outbox_retry = 0.0
         self.thread = None
         if settings.telegram_enabled and not simulate:
+            if self.outbox_dir is not None:
+                self.outbox_dir.mkdir(mode=0o700, exist_ok=True)
             for name in ("httpx", "httpcore"):
                 logging.getLogger(name).setLevel(logging.WARNING)
             self.transport = TelegramClient(settings.telegram_bot_token.get_secret_value(),
@@ -93,12 +114,83 @@ class NotificationAgent:
         except queue.Full:
             self.record(key, severity, evidence, delivery="dropped", reason="delivery queue full")
 
+    def _defer(self, key, message, severity, evidence, parse_mode=None, reply_markup=None):
+        if self.outbox_dir is None:
+            return False
+        if len(list(self.outbox_dir.glob("*.json"))) >= 128:
+            self.record(key, severity, evidence, delivery="dropped", reason="Telegram outbox full")
+            return False
+        row = {
+            "key": key, "message": message, "severity": severity, "evidence": evidence,
+            "parse_mode": parse_mode, "reply_markup": reply_markup,
+        }
+        entry = self.outbox_dir / f"{time_ns():020d}-{uuid4().hex}.json"
+        temporary = entry.with_suffix(".tmp")
+        try:
+            temporary.write_text(json.dumps(row, ensure_ascii=False, default=str), encoding="utf-8")
+            temporary.replace(entry)
+        except OSError:
+            return False
+        finally:
+            temporary.unlink(missing_ok=True)
+        self.record(key, severity, evidence, delivery="deferred", durable=True)
+        self.next_outbox_retry = monotonic() + self.retry_seconds
+        return True
+
+    def _flush_outbox(self):
+        if self.outbox_dir is None or monotonic() < self.next_outbox_retry:
+            return
+        entry = min(self.outbox_dir.glob("*.json"), default=None)
+        if entry is None:
+            return
+        try:
+            row = json.loads(entry.read_text(encoding="utf-8"))
+            if not isinstance(row, dict) or not isinstance(row.get("message"), str):
+                raise ValueError("Invalid deferred entry")
+        except (OSError, ValueError):
+            try:
+                entry.rename(entry.with_suffix(".invalid"))
+            except OSError:
+                self.next_outbox_retry = monotonic() + self.retry_seconds
+            return
+        kwargs = {}
+        if row.get("parse_mode"):
+            kwargs["parse_mode"] = row["parse_mode"]
+        if row.get("reply_markup") is not None:
+            kwargs["reply_markup"] = row["reply_markup"]
+        try:
+            result = self.transport.send(row["message"], self.stop, **kwargs)
+        except Exception as error:
+            result = {"delivery": "failed", "reason": type(error).__name__}
+        if result.get("delivery") == "sent":
+            entry.unlink(missing_ok=True)
+            self.record(row["key"], row.get("severity"), row.get("evidence") or {},
+                        format="text", deferred_retry=True, **result)
+            if (row["key"] != "startup" and self.settings.telegram_incident_images
+                    and not self.stop.is_set()):
+                card = send_incident_pdf(
+                    self.transport, self.stop, self.settings,
+                    row["message"], row.get("severity"), row.get("evidence") or {},
+                )
+                if card:
+                    self.record(row["key"], row.get("severity"), row.get("evidence") or {},
+                                format="incident_pdf", deferred_retry=True, **card)
+        elif _is_transient_failure(result):
+            self.next_outbox_retry = monotonic() + max(self.retry_seconds, result.get("backoff_seconds", 0))
+            self.record(row["key"], row.get("severity"), row.get("evidence") or {},
+                        format="text", deferred_retry=True, **{**result, "delivery": "deferred"})
+        else:
+            entry.unlink(missing_ok=True)
+            self.record(row["key"], row.get("severity"), row.get("evidence") or {},
+                        format="text", deferred_retry=True, **result)
+
     def deliver(self):
         try:
             while not self.stop.is_set():
                 try:
                     item = self.pending.get(timeout=0.25)
                 except queue.Empty:
+                    self._flush_outbox()
                     continue
                 key = item["key"]
                 message = item["message"]
@@ -127,6 +219,8 @@ class NotificationAgent:
                 except Exception as error:
                     result = {"delivery": "failed", "reason": type(error).__name__}
                 self.record(key, severity, evidence, format="text", **result)
+                if _is_transient_failure(result) and not self.stop.is_set():
+                    self._defer(key, message, severity, evidence, parse_mode, reply_markup)
                 if self.stop.wait(result.get("backoff_seconds", 0)):
                     break
                 if report_html:
@@ -185,10 +279,15 @@ class NotificationAgent:
 
         if not photo_sent:
             try:
-                fallback = self.transport.send(message, self.stop, parse_mode=parse_mode, reply_markup=reply_markup)
+                kwargs = {"parse_mode": parse_mode}
+                if reply_markup is not None:
+                    kwargs["reply_markup"] = reply_markup
+                fallback = self.transport.send(message, self.stop, **kwargs)
             except Exception as error:
                 fallback = {"delivery": "failed", "reason": type(error).__name__}
             self.record(key, severity, evidence, format="text", **fallback)
+            if _is_transient_failure(fallback) and not self.stop.is_set():
+                self._defer(key, message, severity, evidence, parse_mode, reply_markup)
             if self.stop.wait(fallback.get("backoff_seconds", 0)):
                 return
 

@@ -39,6 +39,7 @@ class Settings(BaseModel):
     report_timezone: str = "UTC"
     project_name: str = Field("", max_length=120)
     telegram_incident_images: bool = True
+    telegram_unified_reports: bool = True
     telegram_enabled: bool = False
     telegram_interactive: bool = True
     telegram_bot_token: SecretStr = SecretStr("")

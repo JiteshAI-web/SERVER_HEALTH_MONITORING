@@ -94,13 +94,14 @@ def validate_rules(knowledge):
 
 
 class DriveMonitor:
-    def __init__(self, target, knowledge, settings, logs, notifier, *, combined_startup=False):
+    def __init__(self, target, knowledge, settings, logs, notifier, *, combined_startup=False, suppress_alerts=False):
         self.target = target
         self.knowledge = knowledge
         self.settings = settings
         self.logs = logs
         self.notifier = notifier
         self.combined_startup = combined_startup
+        self.suppress_alerts = suppress_alerts
         self.identity = None
         self.reset()
 
@@ -114,6 +115,8 @@ class DriveMonitor:
         self.logs.emit(channel, kind, outcome, observations=evidence, timestamp=stamp, severity=severity)
 
     def alert(self, title, rule_id, state, observation, detail, evidence, severity=None, *, phase="activation", show_rule=True):
+        if self.suppress_alerts:
+            return
         rule_line = f"Rule: {rule_id}\n" if show_rule else ""
         message = (
             f"{title}\n\nServer: {self.settings.server_name} ({self.settings.server_group})\n"
@@ -141,14 +144,20 @@ class DriveMonitor:
         incidents = []
         for result in active:
             rule = self.health.maintenance.rules.get(result.rule_id)
+            ev_items = {k: v for k, v in result.evidence.items() if v is not None}
+            ev_text = ", ".join(f"{key}={value}" for key, value in ev_items.items())
+            explanation = rule.explanation if rule else result.rule_id
+            if ev_text:
+                explanation = f"{explanation} ({ev_text})"
             incidents.append({
                 "domain": "Storage",
                 "resource": self.target.name,
                 "rule_id": result.rule_id,
                 "severity": result.severity,
-                "explanation": rule.explanation if rule else result.rule_id,
+                "explanation": explanation,
                 "action": rule.action if rule else "",
                 "duration_seconds": result.duration_seconds,
+                "evidence": ev_items,
             })
         if data["active"]:
             missing_detail = "; ".join(observation.unavailable.get(name, "required reading missing")
@@ -217,8 +226,10 @@ class DriveMonitor:
 
 def run(config, knowledge, settings, logs, stop, samples, startup_snapshot=None, *, use_sudo=False, report_path=None, live_state=None):
     notifier = NotificationAgent(settings, logs, simulate=False)
+    unified = bool((report_path or live_state is not None) and settings.telegram_unified_reports)
     monitors = [DriveMonitor(target, knowledge, settings, logs, notifier,
-                             combined_startup=startup_snapshot is not None) for target in config.targets]
+                             combined_startup=(startup_snapshot is not None or unified),
+                             suppress_alerts=unified) for target in config.targets]
     count = 0
     collector = partial(collect, use_sudo=True) if use_sudo else collect
     try:
@@ -235,13 +246,16 @@ def run(config, knowledge, settings, logs, stop, samples, startup_snapshot=None,
                     print(drive_status_line(monitor.target, reading, state, stamp), flush=True)
                     if report_path or live_state is not None or (count == 0 and startup_snapshot is not None):
                         verdict, temperature, reason = drive_status(reading)
+                        if reason is None and monitor.current_incidents:
+                            top = monitor.current_incidents[0]
+                            reason = f"{top['rule_id']}: {top['explanation']}"
                         first_readings.append({
                             "name": monitor.target.name, "device": monitor.target.device,
                             "media": monitor.target.media, "state": state,
                             "smart": verdict, "temperature": temperature, "reason": reason,
                         })
+                incidents = [inc for monitor in monitors for inc in getattr(monitor, "current_incidents", ())]
                 if live_state is not None:
-                    incidents = [inc for monitor in monitors for inc in getattr(monitor, "current_incidents", ())]
                     live_state.update_domain("storage", first_readings, active_incidents=incidents)
                 if count == 0 and startup_snapshot is not None:
                     startup_snapshot.set_result(first_readings)
@@ -250,6 +264,7 @@ def run(config, knowledge, settings, logs, stop, samples, startup_snapshot=None,
                     pending.write_text(json.dumps({
                         "expires_at": datetime.now(timezone.utc).timestamp() + 3 * config.interval_seconds,
                         "drives": first_readings,
+                        "incidents": incidents,
                     }))
                     pending.replace(report_path)
                 logs.prune()

@@ -41,8 +41,9 @@ def run(knowledge, settings, logs, stop, startup_snapshot=None, *, live_state=No
     })
     notifier = NotificationAgent(settings, logs, simulate=False)
     probe_settings = settings.model_copy(update={"monitor_interval_seconds": INTERVAL_SECONDS})
+    suppress = bool(live_state is not None and settings.telegram_unified_reports)
     monitor = ResourceMonitor(Resource("DB", settings.app_db_name), knowledge,
-                              probe_settings, logs, notifier, prefix="app_db")
+                              probe_settings, logs, notifier, prefix="app_db", suppress_alerts=suppress)
     try:
         while not stop.is_set():
             started = monotonic()

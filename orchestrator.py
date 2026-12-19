@@ -11,6 +11,7 @@ from agents.decision import DecisionAgent
 from agents.maintenance import MaintenanceAgent
 from agents.notification import NotificationAgent, format_alert
 from agents.health_report import (
+    _compute_assessment,
     build_status_caption,
     format_a4_report,
     format_health_report,
@@ -52,8 +53,16 @@ class Orchestrator:
         self.decision = DecisionAgent(VerificationAgent(knowledge.recovery))
         self.maintenance = MaintenanceAgent(knowledge)
         self.notifications = NotificationAgent(settings, logs, simulate)
-        self.filesystem = FilesystemRules(filesystem_rules, settings, logs, self.notifications) if filesystem_rules else None
+        unified = bool(not simulate and settings.telegram_unified_reports)
+        self.filesystem = FilesystemRules(filesystem_rules, settings, logs, self.notifications,
+                                          suppress_alerts=unified) if filesystem_rules else None
         self.storage_report_deadline = None
+        self._was_failing = False
+        self._reported_overall = None
+        self._reported_failures = ()
+        self._failing_domains = set()
+        self._last_failure_report_at = None
+        self._storage_report_mtime = None
         self.bot_listener = (
             TelegramBotListener(settings, logs, self.live_report_snapshot)
             if settings.telegram_enabled and settings.telegram_interactive and not simulate else None
@@ -65,6 +74,131 @@ class Orchestrator:
         if plan:
             evidence.update(plan.get("supporting_observations", {}))
         self.notifications.submit(key, message, severity, evidence)
+
+    _DOMAIN_LABELS = {
+        "CPU": "CPU",
+        "DB": "Internal Database",
+        "Internal Database": "Internal Database",
+        "NET": "Network",
+        "Network": "Network",
+        "FS": "Storage",
+        "Storage": "Storage",
+        "storage": "Storage",
+        "RAM": "RAM",
+        "PSU": "Power / PSU",
+        "GPU": "GPU",
+        "APP": "Project Service",
+        "Project Service": "Project Service",
+    }
+
+    @staticmethod
+    def _is_optional_unexposed(incident):
+        domain = incident.get("domain")
+        explanation = (incident.get("explanation") or "").lower()
+        return domain in {"GPU", "PSU"} and (
+            "no supported gpu sensor" in explanation or "no psu alarm interface" in explanation
+        )
+
+    def _assessment_signature(self, state, values, readings, incidents):
+        info = _compute_assessment(state, values, incidents=incidents, **readings)
+        failing = [
+            inc for inc in info["incidents"]
+            if inc.get("severity") in {"CRITICAL", "WARNING", "UNKNOWN"}
+            and not self._is_optional_unexposed(inc)
+        ]
+        sig = tuple(sorted(
+            (inc.get("domain", ""), inc.get("resource", ""), inc.get("rule_id", ""), inc.get("severity", ""))
+            for inc in failing
+        ))
+        labels = {self._DOMAIN_LABELS.get(inc.get("domain", ""), inc.get("domain", "")) for inc in failing}
+        labels.discard("")
+        return info, sig, labels
+
+    def _submit_visual_report(self, key, report_state, stamp, values, readings, incidents, *,
+                              report_type="Startup Snapshot", recovery_note=None, bypass_cooldown=False):
+        message = format_health_report(self.settings, report_state, stamp, values, **readings)
+        need_visual = self.settings.telegram_enabled or self.report_image or self.report_pdf
+        document = (format_report_card(self.settings, report_state, stamp, values,
+                                       incidents=incidents, report_type=report_type,
+                                       recovery_note=recovery_note, **readings)
+                    if need_visual else None)
+        a4_document = (format_a4_report(self.settings, report_state, stamp, values,
+                                        incidents=incidents, report_type=report_type,
+                                        log_summary=summarize_logs(self.logs.directory, self.settings),
+                                        **readings)
+                       if self.report_pdf else None)
+        caption = (build_status_caption(self.settings, report_state, stamp,
+                                        incidents=incidents, report_type=report_type,
+                                        recovery_note=recovery_note, **readings)
+                   if self.settings.telegram_enabled and not self.simulate else None)
+        keyboard = (report_keyboard(server_token(self.settings.server_id, self.settings.server_name))
+                    if self.settings.telegram_enabled and self.settings.telegram_interactive and not self.simulate
+                    else None)
+        severity = report_state if report_state in {"WARNING", "CRITICAL", "UNKNOWN"} else None
+        self.notifications.submit(
+            key, message, severity, {**readings}, parse_mode="HTML",
+            report_html=document, report_image=self.report_image, report_pdf=self.report_pdf,
+            report_caption=caption, reply_markup=keyboard, report_a4_html=a4_document,
+            bypass_cooldown=bypass_cooldown,
+        )
+
+    def _refresh_storage_report(self):
+        if not (self.storage_report and self.storage_snapshot is None):
+            return
+        try:
+            mtime = self.storage_report.stat().st_mtime
+            if mtime == self._storage_report_mtime:
+                return
+            snapshot = json.loads(self.storage_report.read_text())
+            if time.time() <= snapshot["expires_at"]:
+                self._storage_report_mtime = mtime
+                self.live_state.update_domain(
+                    "storage", snapshot["drives"], active_incidents=snapshot.get("incidents") or [],
+                )
+        except (OSError, ValueError, TypeError, KeyError):
+            pass
+
+    def _evaluate_unified_report(self, now, stamp):
+        self._refresh_storage_report()
+        snap = self.live_report_snapshot()
+        if snap is None:
+            return
+        info, sig, labels = self._assessment_signature(
+            snap["state"], snap["values"], snap["readings"], snap["incidents"],
+        )
+        overall = info["overall"]
+        is_failing = overall in {"CRITICAL", "WARNING", "UNKNOWN"}
+        if is_failing:
+            self._failing_domains.update(labels)
+            escalated = self._reported_overall != "CRITICAL" and overall == "CRITICAL"
+            new_issue = bool(set(sig) - set(self._reported_failures))
+            coalesced = (self._last_failure_report_at is None or now - self._last_failure_report_at >= 30.0)
+            if not self._was_failing or escalated or (new_issue and coalesced):
+                domains_text = ", ".join(sorted(self._failing_domains))
+                report_type = f"Failure Alert · {domains_text}" if domains_text else "Failure Alert"
+                self._submit_visual_report(
+                    "unified_failure", overall, stamp, snap["values"], snap["readings"],
+                    snap["incidents"], report_type=report_type, bypass_cooldown=True,
+                )
+                self._was_failing = True
+                self._reported_overall = overall
+                self._reported_failures = sig
+                self._last_failure_report_at = now
+        elif self._was_failing and overall == "HEALTHY":
+            restored = ", ".join(sorted(self._failing_domains))
+            recovery_note = (f"{restored} restored to HEALTHY. All monitored components are operating normally."
+                             if restored else "All monitored components restored to HEALTHY.")
+            report_type = f"Restored · {restored}" if restored else "Recovery Verified"
+            self._submit_visual_report(
+                "unified_recovery", overall, stamp, snap["values"], snap["readings"],
+                snap["incidents"], report_type=report_type, recovery_note=recovery_note,
+                bypass_cooldown=True,
+            )
+            self._was_failing = False
+            self._reported_overall = "HEALTHY"
+            self._reported_failures = ()
+            self._failing_domains.clear()
+            self._last_failure_report_at = None
 
     def collect(self):
         if self.perception is None:
@@ -140,23 +274,28 @@ class Orchestrator:
                      "project": self.project_snapshot}
         ready = all(snapshot is None or snapshot.done() for snapshot in snapshots.values())
         installed_drives = None
+        installed_incidents = []
         if not self.startup_reported and ready and self.storage_report and self.storage_snapshot is None:
             try:
                 snapshot = json.loads(self.storage_report.read_text())
                 if time.time() <= snapshot["expires_at"]:
                     installed_drives = snapshot["drives"]
+                    installed_incidents = snapshot.get("incidents") or []
             except (OSError, ValueError, TypeError, KeyError):
                 pass
             if installed_drives is None and self.storage_report.parent.is_dir():
                 if self.storage_report_deadline is None:
                     self.storage_report_deadline = now + 15
                 ready = now >= self.storage_report_deadline
+        just_started = False
         if not self.startup_reported and ready:
             readings = {name: snapshot.result() for name, snapshot in snapshots.items()
                         if snapshot is not None}
             report_state = cpu_report_state
             if installed_drives is not None:
                 readings["storage"] = installed_drives
+                if installed_incidents:
+                    self.live_state.update_domain("storage", installed_drives, active_incidents=installed_incidents)
             elif self.storage_report and "storage" not in readings:
                 readings["storage_reason"] = (
                     "No fresh SMART snapshot. Check cpu-health-storage.service or rerun setup with --storage."
@@ -166,28 +305,15 @@ class Orchestrator:
             self.latest_readings = dict(readings)
             live = self.live_state.snapshot()
             incidents = live["incidents"]
-            message = format_health_report(self.settings, report_state, stamp, values, **readings)
-            need_visual = self.settings.telegram_enabled or self.report_image or self.report_pdf
-            document = (format_report_card(self.settings, report_state, stamp, values,
-                                           incidents=incidents, **readings)
-                        if need_visual else None)
-            a4_document = (format_a4_report(self.settings, report_state, stamp, values,
-                                            incidents=incidents,
-                                            log_summary=summarize_logs(self.logs.directory, self.settings),
-                                            **readings)
-                           if self.report_pdf else None)
-            caption = (build_status_caption(self.settings, report_state, stamp,
-                                            incidents=incidents, **readings)
-                       if self.settings.telegram_enabled and not self.simulate else None)
-            keyboard = (report_keyboard(server_token(self.settings.server_id, self.settings.server_name))
-                        if self.settings.telegram_enabled and self.settings.telegram_interactive and not self.simulate
-                        else None)
             self.startup_reported = True
-            self.notifications.submit(
-                "startup", message, None, {**evidence, **readings}, parse_mode="HTML",
-                report_html=document, report_image=self.report_image, report_pdf=self.report_pdf,
-                report_caption=caption, reply_markup=keyboard, report_a4_html=a4_document,
-            )
+            just_started = True
+            self._submit_visual_report("startup", report_state, stamp, values, readings, incidents)
+            info, sig, labels = self._assessment_signature(report_state, values, readings, incidents)
+            self._reported_overall = info["overall"]
+            self._reported_failures = sig
+            self._was_failing = info["overall"] in {"CRITICAL", "WARNING", "UNKNOWN"}
+            self._failing_domains = set(labels) if self._was_failing else set()
+        use_legacy_alerts = self.simulate or not self.settings.telegram_unified_reports
         for result in active:
             if result.activated:
                 plan = self.maintenance.plan(result, observation)
@@ -198,17 +324,17 @@ class Orchestrator:
                                timestamp=stamp)
                 # Keep lower severity activations in the incident log while a
                 # critical condition is driving the state.
-                if strongest.severity == result.severity or result.rule_id.startswith("CPU-012"):
+                if use_legacy_alerts and (strongest.severity == result.severity or result.rule_id.startswith("CPU-012")):
                     title = ("⚠️ EARLY CPU THERMAL RISK" if result.rule_id == "CPU-010" else
                              f"CPU HARDWARE ERROR {result.severity}" if result.rule_id.startswith("CPU-012")
                              else f"CPU HEALTH {result.severity}")
                     self.alert(f"activate:{result.rule_id}", title, state, observation, values,
                                result.severity, plan)
-            if previous == "CRITICAL" and state == "WARNING" and result is strongest and not result.activated:
+            if use_legacy_alerts and previous == "CRITICAL" and state == "WARNING" and result is strongest and not result.activated:
                 plan = self.maintenance.plan(result, observation)
                 self.alert(f"downgrade:{result.rule_id}", "⚠️ CPU HEALTH WARNING", state,
                            observation, values, "WARNING", plan)
-        if data["active"] and not self.data_alerted:
+        if data["active"] and not self.data_alerted and use_legacy_alerts:
             plan = {"rule_id": data["rule_id"], "duration_seconds": data["missing_intervals"] *
                     self.settings.monitor_interval_seconds, "explanation": "Required data unavailable or stale.",
                     "recommended_action": "Check kernel interfaces, service permissions and collection delays.",
@@ -218,12 +344,14 @@ class Orchestrator:
         if previous in {"WARNING", "CRITICAL", "UNKNOWN", "RECOVERY"} or state == "RECOVERY":
             self.logs.emit("recovery", "recovery_verified" if recovery["complete"] and state == "HEALTHY"
                            else "recovery_check", recovery, observations=evidence, timestamp=stamp)
-        if previous == "RECOVERY" and state == "HEALTHY":
+        if previous == "RECOVERY" and state == "HEALTHY" and use_legacy_alerts:
             self.alert("recovery", "✅ CPU RECOVERY VERIFIED", state, observation, values, plan={
                 "rule_id": recovery["rule_id"], "duration_seconds": recovery["stable_seconds"],
                 "explanation": "The verification window completed with stable observations.",
                 "recommended_action": "Review the incident and continue routine monitoring.",
             })
+        if not use_legacy_alerts and self.startup_reported and not just_started:
+            self._evaluate_unified_report(now, stamp)
         fields = " ".join(
             f"{label}={value:.1f}{unit}" if value is not None else f"{label}=unavailable"
             for label, value, unit in (("CPU", evidence["utilization_pct"], "%"),
@@ -252,6 +380,11 @@ class Orchestrator:
                 if time.time() <= snapshot["expires_at"]:
                     readings["storage"] = snapshot["drives"]
                     readings.pop("storage_reason", None)
+                    if snapshot.get("incidents"):
+                        self.live_state.update_domain(
+                            "storage", snapshot["drives"], active_incidents=snapshot["incidents"],
+                        )
+                        live = self.live_state.snapshot()
                 else:
                     readings["storage_reason"] = (
                         "No fresh SMART snapshot. Check cpu-health-storage.service or rerun setup with --storage."

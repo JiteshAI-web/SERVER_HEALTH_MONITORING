@@ -175,3 +175,91 @@ def test_report_formats_the_same_snapshot_in_the_configured_timezone():
     assert "12 Dec 2026, 05:08:20 PM IST" in format_health_report(settings, "HEALTHY", timestamp, {})
     assert "12 Dec 2026 · 05:08:20 PM IST" in format_report_card(settings, "HEALTHY", timestamp, {})
     assert timestamp.isoformat() == "2026-12-12T11:38:20+00:00"
+
+
+def test_unified_reports_send_one_failure_and_one_recovery_card(tmp_path):
+    from datetime import timedelta
+    from pathlib import Path
+    from models import Observation
+    from orchestrator import Orchestrator
+    from rules.schema import load_rules
+    from utils.logger import EventLogs
+
+    settings = Settings(
+        server_name="bfl-server3",
+        server_id="Bfl_Accountingbot001",
+        project_name="Telegram Accounting Bot",
+        report_timezone="Asia/Kolkata",
+        telegram_enabled=False,
+        telegram_unified_reports=True,
+    )
+    knowledge = load_rules(Path("config/rules.yaml"))
+    logs = EventLogs(tmp_path, settings)
+    submitted = []
+    try:
+        orch = Orchestrator(settings, knowledge, logs, simulate=False, report_image=tmp_path / "card.png")
+        orch.notifications.submit = lambda key, message, severity, evidence, **kwargs: submitted.append(
+            (key, severity, kwargs.get("report_html") or message)
+        )
+        t0 = datetime(2026, 12, 18, 13, 52, 0, tzinfo=timezone.utc)
+        def make_obs(offset):
+            return Observation(
+                timestamp=t0 + timedelta(seconds=offset),
+                metrics={"utilization_pct": 10.0, "temperature_c": 38.0, "normalized_load": 0.2,
+                         "iowait_pct": 1.0, "steal_pct": 0.0},
+            )
+        # Healthy startup
+        orch.live_state.update_domain("database", {"state": "HEALTHY", "query_ok": 1, "query_round_trip_ms": 12.0},
+                                     active_incidents=[])
+        orch.tick(make_obs(0), 0.0)
+        assert [row[0] for row in submitted] == ["startup"]
+
+        # DB failure -> should send ONE unified_failure card
+        orch.live_state.update_domain("database", {"state": "CRITICAL", "query_ok": 0, "query_round_trip_ms": None,
+                                                  "reason": "Query failed"},
+                                     active_incidents=[{"domain": "DB", "resource": "Bfl_ocr", "rule_id": "DB-002",
+                                                        "severity": "CRITICAL",
+                                                        "explanation": "Database health check failed."}])
+        orch.tick(make_obs(5), 5.0)
+        orch.tick(make_obs(10), 10.0)  # second tick with same failure should NOT re-send
+        assert [row[0] for row in submitted] == ["startup", "unified_failure"]
+        assert submitted[1][1] == "CRITICAL"
+        assert "Failure Alert · Internal Database" in submitted[1][2]
+        assert "DB-002" in submitted[1][2]
+
+        # DB restored -> should send ONE unified_recovery card
+        orch.live_state.update_domain("database", {"state": "HEALTHY", "query_ok": 1, "query_round_trip_ms": 10.0},
+                                     active_incidents=[])
+        orch.tick(make_obs(15), 15.0)
+        orch.tick(make_obs(20), 20.0)
+        assert [row[0] for row in submitted] == ["startup", "unified_failure", "unified_recovery"]
+        assert "Restored · Internal Database" in submitted[2][2]
+        assert "System Restored" in submitted[2][2]
+    finally:
+        logs.close()
+
+
+def test_storage_suppresses_startup_and_alerts_in_unified_mode(tmp_path):
+    from pathlib import Path
+    import storage
+    from collectors import storage as smart
+    from rules.schema import load_rules
+    from utils.logger import EventLogs
+
+    settings = Settings(server_name="bfl-server3", server_id="s1", telegram_enabled=False)
+    logs = EventLogs(tmp_path, settings, channels=storage.CHANNELS)
+    sent = []
+    class FakeNotifier:
+        def submit(self, *args, **kwargs):
+            sent.append(args)
+    try:
+        monitor = storage.DriveMonitor(
+            storage.DriveTarget(name="sda", device="/dev/sda", media="HDD"),
+            load_rules(Path("config/storage_rules.yaml")),
+            settings, logs, FakeNotifier(), combined_startup=True, suppress_alerts=True,
+        )
+        reading = smart.DriveReading(metrics={"smart_passed": 1, "temperature_c": 36.0})
+        monitor.observe(reading, 0.0, datetime.now(timezone.utc))
+        assert sent == []
+    finally:
+        logs.close()

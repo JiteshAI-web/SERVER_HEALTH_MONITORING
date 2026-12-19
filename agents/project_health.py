@@ -43,9 +43,10 @@ def observe(unit):
 def run(knowledge, settings, logs, stop, snapshot, *, live_state=None):
     service = settings.project_service
     notifier = NotificationAgent(settings, logs, simulate=False)
+    suppress = bool(live_state is not None and settings.telegram_unified_reports)
     monitor = ResourceMonitor(Resource("APP", service), knowledge,
                               settings.model_copy(update={"monitor_interval_seconds": INTERVAL_SECONDS}),
-                              logs, notifier, prefix="project")
+                              logs, notifier, prefix="project", suppress_alerts=suppress)
     try:
         while not stop.is_set():
             started = monotonic()

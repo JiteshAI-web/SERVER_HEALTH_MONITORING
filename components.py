@@ -51,7 +51,9 @@ def run(knowledge, settings, logs, stop, snapshot, *, live_state=None):
             resources.append(Resource("PSU", "local-bmc"))
         elif settings.psu_required:
             resources.append(Resource("PSU", "hardware"))
-    monitors = [ComponentMonitor(resource, knowledge[resource.domain], settings, logs, notifier)
+    suppress = bool(live_state is not None and settings.telegram_unified_reports)
+    monitors = [ComponentMonitor(resource, knowledge[resource.domain], settings, logs, notifier,
+                                 suppress_alerts=suppress)
                 for resource in resources]
     try:
         while not stop.is_set():

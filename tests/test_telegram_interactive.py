@@ -317,3 +317,168 @@ def test_live_health_store_tracks_latest_snapshot():
     assert snap["cpu"]["state"] == "WARNING"
     assert snap["domains"]["storage"][0]["name"] == "sda"
     assert [item["rule_id"] for item in snap["incidents"]] == ["DISK-001", "CPU-001"]
+
+
+def test_storage_report_json_propagates_disk_rule_reason_and_dedups_bind_mounts(tmp_path, monkeypatch):
+    import storage as storage_mod
+    from collectors.storage import DriveReading
+    from agents.filesystem import FilesystemRules, load_filesystem_rules
+    from models import Observation, ROOT
+    from orchestrator import Orchestrator
+    from rules.schema import load_rules
+
+    settings = Settings(server_id="srv-1", server_name="bfl-server3")
+    disk_cfg = storage_mod.StorageConfig(
+        interval_seconds=60, timeout_seconds=5,
+        targets=[storage_mod.DriveTarget(name="sda", device="/dev/sda", media="HDD")],
+    )
+    reading = DriveReading(
+        metrics={
+            "smart_passed": 1, "temperature_c": 41, "offline_uncorrectable": 3,
+            "pending_sectors": 0, "reallocated_sectors": 0,
+            "nvme_spare_below_threshold": None, "nvme_critical_warning": None,
+            "nvme_percentage_used": None, "nvme_media_errors": None,
+            "nvme_available_spare_pct": None, "nvme_spare_threshold_pct": None,
+        },
+    )
+    monkeypatch.setattr(storage_mod, "collect", lambda *_args, **_kw: reading)
+
+    slogs_dir = tmp_path / "storage"
+    slogs_dir.mkdir()
+    slogs = EventLogs(slogs_dir, settings, channels=storage_mod.CHANNELS)
+    report_json = tmp_path / "report.json"
+    try:
+        storage_mod.run(
+            disk_cfg, load_rules(ROOT / "config/storage_rules.yaml"), settings, slogs,
+            Event(), samples=1, report_path=report_json,
+        )
+    finally:
+        slogs.close()
+
+    saved = json.loads(report_json.read_text())
+    assert saved["drives"][0]["state"] == "CRITICAL"
+    assert saved["drives"][0]["smart"] == "PASS"
+    assert "DISK-002" in saved["drives"][0]["reason"]
+    assert "offline_uncorrectable=3" in saved["drives"][0]["reason"]
+    assert saved["incidents"][0]["rule_id"] == "DISK-002"
+
+    cpu_dir = tmp_path / "cpu"
+    cpu_dir.mkdir()
+    ologs = EventLogs(cpu_dir, settings, channels=("cpu_metrics", "rule_evaluations", "agent_decisions",
+                                                   "state_transitions", "incidents", "maintenance",
+                                                   "notifications", "recovery", "errors",
+                                                   "filesystem_metrics", "filesystem_decisions",
+                                                   "filesystem_incidents"))
+    try:
+        orch = Orchestrator(
+            settings, load_rules(ROOT / "config/rules.yaml"), ologs, simulate=True,
+            filesystem_rules=load_filesystem_rules(ROOT / "config/filesystem_rules.yaml"),
+            storage_report=report_json,
+        )
+        stamp = datetime.now(timezone.utc)
+        obs = Observation(
+            timestamp=stamp,
+            metrics={"utilization_pct": 5.4, "temperature_c": 39.0, "normalized_load": 0.08},
+            details={"filesystems": {
+                "sampled_at": stamp.isoformat(),
+                "mounts": [
+                    {"mount": "/", "source": "/dev/sda2", "filesystem": "ext4", "media": "HDD",
+                     "total_bytes": 100, "used_bytes": 10, "available_bytes": 90, "used_pct": 10.0},
+                    {"mount": "/var/lib/cpu-health-agent", "source": "/dev/sda2", "filesystem": "ext4",
+                     "media": "HDD", "total_bytes": 100, "used_bytes": 10, "available_bytes": 90, "used_pct": 10.0},
+                ],
+            }},
+        )
+        orch.tick(obs, 0)
+        snap = orch.live_report_snapshot()
+        assert [m["mount"] for m in snap["readings"]["filesystems"]["mounts"]] == ["/"]
+        assert snap["incidents"][0]["rule_id"] == "DISK-002"
+        assert "offline_uncorrectable=3" in snap["incidents"][0]["explanation"]
+    finally:
+        ologs.close()
+
+
+def test_notification_agent_defers_transient_failure_and_resends_when_restored(tmp_path, monkeypatch):
+    sent = []
+    restored_event = Event()
+    online = Event()
+
+    class FlakyTransport:
+        def __init__(self, *_args):
+            pass
+
+        def send(self, message, stop, *, parse_mode=None):
+            if not online.is_set():
+                return {"delivery": "failed", "reason": "ConnectError"}
+            sent.append(message)
+            restored_event.set()
+            return {"delivery": "sent"}
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(notification, "TelegramClient", FlakyTransport)
+    settings = Settings(
+        server_id="srv-1", telegram_enabled=True, telegram_bot_token="123:fake",
+        telegram_chat_id="-1001", telegram_incident_images=False,
+    )
+    logs = EventLogs(tmp_path, settings)
+    agent = notification.NotificationAgent(settings, logs, simulate=False, retry_seconds=0.1)
+    try:
+        agent.submit("activate:CPU-002", "CPU CRITICAL", "CRITICAL", {})
+        # Give worker a moment to hit ConnectError and defer to telegram-outbox
+        for _ in range(30):
+            if list((tmp_path / "telegram-outbox").glob("*.json")):
+                break
+            Event().wait(0.05)
+        assert list((tmp_path / "telegram-outbox").glob("*.json"))
+        online.set()
+        assert restored_event.wait(3)
+        assert sent == ["CPU CRITICAL"]
+        assert not list((tmp_path / "telegram-outbox").glob("*.json"))
+    finally:
+        agent.close()
+        logs.close()
+
+
+def test_resource_monitor_notifies_downgrade_and_recovery(tmp_path):
+    from agents.resource_monitor import ResourceMonitor
+    from collectors.components import Resource
+    from components import CHANNELS, load_component_rules
+    from models import Observation, ROOT
+
+    settings = Settings(server_id="fixture", monitor_interval_seconds=5)
+    rules = load_component_rules(ROOT / "config/component_rules.yaml")
+    logs = EventLogs(tmp_path, settings, channels=CHANNELS)
+    monitor = ResourceMonitor(
+        Resource("RAM", "system-memory"), rules["RAM"], settings, logs,
+        notification.NotificationAgent(settings, logs, simulate=True),
+    )
+    stamp = datetime.now(timezone.utc)
+
+    def tick(sec, avail):
+        return monitor.observe(Observation(timestamp=stamp, metrics={"memory_available_pct": avail}), sec)
+
+    try:
+        # Enter CRITICAL via RAM-002 (<= 5% for 30s), while RAM-001 (<= 15% for 60s) also activates
+        for sec in range(0, 65, 5):
+            st = tick(sec, 4.0)
+        assert st == "CRITICAL"
+        # Improve to 12% (> 10% clears RAM-002, still <= 15% keeps RAM-001 -> WARNING downgrade)
+        st = tick(65, 12.0)
+        assert st == "WARNING"
+        # Recover above 20% for 120s -> HEALTHY
+        for sec in range(70, 200, 5):
+            st = tick(sec, 35.0)
+        assert st == "HEALTHY"
+        notices = [json.loads(line) for line in logs.path("notifications").read_text().splitlines()]
+        assert [row["result"]["alert_key"] for row in notices] == [
+            "RAM:system-memory:RAM-002",
+            "RAM:system-memory:downgrade:RAM-001",
+            "RAM:system-memory:RAM-091",
+        ]
+        assert "RECOVERY VERIFIED" in notices[2]["result"]["message"]
+    finally:
+        logs.close()
+
+

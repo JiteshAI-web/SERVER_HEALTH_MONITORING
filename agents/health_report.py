@@ -403,7 +403,8 @@ main.report-card { width: 1050px; background: #ffffff; border-radius: 22px; padd
 .capacity:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
 .capacity-heading { display: flex; justify-content: space-between; gap: 8px; font-size: 14px; color: #152544; margin-bottom: 4px; }
 .capacity-sub { font-size: 12px; color: #5b6e89; margin-bottom: 4px; overflow-wrap: anywhere; }
-.capacity-values { display: flex; flex-wrap: nowrap; justify-content: space-between; gap: 8px; margin-top: 5px; font-size: 11px; color: #4f6482; white-space: nowrap; }
+.capacity-values { display: flex; flex-wrap: wrap; gap: 3px 12px; margin-top: 5px; font-size: 11px; color: #4f6482; }
+.capacity-values > div { white-space: nowrap; }
 .capacity-values strong { color: #152544; margin-left: 3px; }
 .capacity-bar { height: 9px; border-radius: 99px; background: #e2e9f2; overflow: hidden; }
 .capacity-bar span { display: block; height: 100%; border-radius: 99px; background: #38b249; }
@@ -443,7 +444,7 @@ def _progress_bar(pct):
 
 def format_report_card(settings, state, timestamp, values, *, storage=None, components=None, network=None,
                        database=None, filesystems=None, project=None, storage_reason=None,
-                       incidents=None, report_type="Startup Snapshot"):
+                       incidents=None, report_type="Startup Snapshot", recovery_note=None):
     def text(value):
         return escape(str(value))
 
@@ -671,7 +672,13 @@ def format_report_card(settings, state, timestamp, values, *, storage=None, comp
 
     # Incident Banner
     active_inc = info["incidents"]
-    if active_inc:
+    if recovery_note and overall == "HEALTHY":
+        inc_html = (
+            '<div class="incident-banner healthy">'
+            '<div class="incident-title">✓ System Restored</div>'
+            f'<div class="incident-text">{text(recovery_note)}</div></div>'
+        )
+    elif active_inc:
         top = active_inc[0]
         banner_cls = _pill_class(top.get("severity", overall))
         more = f" (+{len(active_inc) - 1} more)" if len(active_inc) > 1 else ""
@@ -914,7 +921,7 @@ def format_a4_report(settings, state, timestamp, values, *, storage=None, compon
 
 def build_status_caption(settings, state, timestamp, *, storage=None, components=None, network=None,
                          database=None, filesystems=None, project=None, storage_reason=None,
-                         incidents=None, report_type="Startup Snapshot"):
+                         incidents=None, report_type="Startup Snapshot", recovery_note=None):
     """Build a concise Telegram HTML caption for the Server Health Report photo."""
     info = _compute_assessment(
         state, {}, storage=storage, components=components, network=network,
@@ -933,6 +940,15 @@ def build_status_caption(settings, state, timestamp, *, storage=None, components
         + (f" · Critical: <b>{counts['critical']}</b>" if counts["critical"] else "")
         + (f" · Warning: <b>{counts['warning']}</b>" if counts["warning"] else "")
         + (f" · Unknown: <b>{counts['unknown']}</b>" if counts["unknown"] else ""),
-        f"<i>{escape(report_type)} · {stamp:%d %b %Y, %I:%M:%S %p %Z}</i>",
     ]
+    if recovery_note and overall == "HEALTHY":
+        lines.append(f"✅ <b>Restored:</b> {compact(recovery_note, 240)}")
+    elif overall in {"CRITICAL", "WARNING", "UNKNOWN"} and info["incidents"]:
+        top = info["incidents"][0]
+        more = f" (+{len(info['incidents']) - 1} more)" if len(info["incidents"]) > 1 else ""
+        lines.append(
+            f"⚠️ <b>Issue:</b> {escape(str(top.get('domain', '')))} ({escape(str(top.get('rule_id', '')))}) — "
+            f"{compact(top.get('explanation', ''), 200)}{more}"
+        )
+    lines.append(f"<i>{escape(report_type)} · {stamp:%d %b %Y, %I:%M:%S %p %Z}</i>")
     return "\n".join(lines)[:1024]

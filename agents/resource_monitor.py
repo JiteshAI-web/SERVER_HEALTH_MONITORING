@@ -4,10 +4,12 @@ from agents.resource import ResourceHealth
 
 
 class ResourceMonitor:
-    def __init__(self, resource, knowledge, settings, logs, notifier, *, prefix="component", alert_titles=None):
+    def __init__(self, resource, knowledge, settings, logs, notifier, *, prefix="component", alert_titles=None,
+                 suppress_alerts=False):
         self.resource = resource
         self.prefix = prefix
         self.alert_titles = alert_titles or {}
+        self.suppress_alerts = suppress_alerts
         self.health = ResourceHealth(knowledge, settings)
         self.settings = settings
         self.logs = logs
@@ -52,17 +54,20 @@ class ResourceMonitor:
             "data_failure": data, "recovery": recovery,
         }, observations=identity, timestamp=observation.timestamp)
         for result in active:
-            if result.rule_id not in activated:
+            downgrade = previous == "CRITICAL" and state == "WARNING" and result is active[0]
+            if not (result.rule_id in activated or downgrade):
                 continue
             plan = self.health.maintenance.plan(result, observation)
             evidence = {**identity, **plan["supporting_observations"]}
-            self.logs.emit(f"{self.prefix}_incidents", f"{self.prefix}_incident_opened", plan, severity=result.severity,
-                           observations=evidence, timestamp=observation.timestamp)
+            if result.rule_id in activated:
+                self.logs.emit(f"{self.prefix}_incidents", f"{self.prefix}_incident_opened", plan, severity=result.severity,
+                               observations=evidence, timestamp=observation.timestamp)
             if result.severity == active[0].severity:
                 metrics = ", ".join(f"{name}={value}" for name, value in result.evidence.items()
                                     if value is not None)
                 self.alert(result.severity, result.rule_id, state, observation.timestamp, evidence,
-                           f"{plan['explanation']}\nEvidence: {metrics}\nAction: {plan['recommended_action']}")
+                           f"{plan['explanation']}\nEvidence: {metrics}\nAction: {plan['recommended_action']}",
+                           phase="downgrade" if downgrade else "activation")
         self.ever_readable |= data["valid"]
         if new_data_failure:
             detail = "; ".join(observation.unavailable.get(metric, "required reading missing")
@@ -79,7 +84,9 @@ class ResourceMonitor:
                        f"Stable for {recovery['stable_seconds']:g} seconds.")
         return state
 
-    def alert(self, title, rule_id, state, timestamp, evidence, detail, severity=None):
+    def alert(self, title, rule_id, state, timestamp, evidence, detail, severity=None, *, phase="activation"):
+        if self.suppress_alerts:
+            return
         domain, resource = self.resource.domain, self.resource.name
         label = {"NET": "NETWORK", "FS": "FILESYSTEM"}.get(domain, domain)
         heading = self.alert_titles.get(title, f"{label} HEALTH {title}")
@@ -91,5 +98,6 @@ class ResourceMonitor:
         )
         if severity is None and title in {"WARNING", "CRITICAL"}:
             severity = title
-        self.notifier.submit(f"{domain}:{resource}:{rule_id}", message[:2000], severity, evidence)
+        key = f"{domain}:{resource}:downgrade:{rule_id}" if phase == "downgrade" else f"{domain}:{resource}:{rule_id}"
+        self.notifier.submit(key, message[:2000], severity, evidence)
 

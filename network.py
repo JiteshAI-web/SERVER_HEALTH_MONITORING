@@ -156,6 +156,7 @@ def run(config, knowledge, settings, logs, stop, samples=None, *, startup_snapsh
                             if not re.fullmatch(r"lo|vnet\d+|veth.*|tap\d+", path.name)
                             and signals.integer(path / "carrier") == 1)
     interfaces = list(dict.fromkeys([*(config.interfaces or candidates[:32]), *config.dhcp_interfaces]))
+    suppress = bool(live_state is not None and settings.telegram_unified_reports)
     def monitor(name, required=(), excluded_metrics=(), *, delivery=notifier, titles=None):
         data_rule = knowledge.data_failure
         domain_rules = knowledge.model_copy(update={"rules": [
@@ -163,7 +164,8 @@ def run(config, knowledge, settings, logs, stop, samples=None, *, startup_snapsh
         ], "data_failure": data_rule.model_copy(update={
             "required_metrics": list(dict.fromkeys([*data_rule.required_metrics, *required])),
         })})
-        return ResourceMonitor(Resource("NET", name), domain_rules, settings, logs, delivery, prefix="network", alert_titles=titles)
+        return ResourceMonitor(Resource("NET", name), domain_rules, settings, logs, delivery,
+                               prefix="network", alert_titles=titles, suppress_alerts=suppress)
 
     local = monitor("host", (["default_route_present"] if config.require_default_route else [])
                     + (["firewall_input_hook"] if config.check_local_firewall else []),
